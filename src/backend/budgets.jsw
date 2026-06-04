@@ -1,0 +1,514 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+/* ------------------------------------------------------------------ *
+ * Helpers
+ * ------------------------------------------------------------------ */
+
+function parsePositiveNumber(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function parsePositiveInteger(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || Number.isNaN(parsed)) return null;
+  const integer = Math.trunc(parsed);
+  return integer > 0 ? integer : null;
+}
+
+async function nextLegacyId(collection) {
+  const r = await wixData.query(collection)
+    .descending('legacyId')
+    .limit(1)
+    .find({ suppressAuth: true });
+  const max = r.items.length && Number.isFinite(Number(r.items[0].legacyId))
+    ? Number(r.items[0].legacyId)
+    : 0;
+  return max + 1;
+}
+
+async function getInitiativeByLegacyId(legacyId) {
+  const r = await wixData.query('Initiatives')
+    .eq('legacyId', legacyId)
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+async function getBudgetByLegacyId(legacyId) {
+  const r = await wixData.query('InitiativeBudgets')
+    .eq('legacyId', legacyId)
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+// Shape a budget record like the old getBudgetSelectSql() projection,
+// joining the initiative name by separate query.
+function shapeBudget(b, initiativeName) {
+  return {
+    budget_id: b.legacyId,
+    initiative_id: b.initiativeLegacyId,
+    initiative_name: initiativeName || null,
+    fiscal_year: b.fiscalYear,
+    department: b.department,
+    personnel: b.personnel || 0,
+    equipment: b.equipment || 0,
+    operations: b.operations || 0,
+    travel: b.travel || 0,
+    created_at: b.createdAt,
+    updated_at: b.updatedAt,
+  };
+}
+
+async function buildInitiativeNameMap(initiativeLegacyIds) {
+  const ids = Array.from(new Set(initiativeLegacyIds.filter(id => id != null)));
+  const map = new Map();
+  if (!ids.length) return map;
+  // Wix .hasSome supports arrays
+  const r = await wixData.query('Initiatives')
+    .hasSome('legacyId', ids)
+    .limit(1000)
+    .find({ suppressAuth: true });
+  for (const i of r.items) map.set(i.legacyId, i.initiativeName);
+  return map;
+}
+
+/* ------------------------------------------------------------------ *
+ * READ — performance/budget GET equivalent
+ * ------------------------------------------------------------------ */
+
+/**
+ * Drill-down for one initiative: per-year budgets + recent history.
+ * Mirrors performance/budget GET when initiativeId is provided.
+ * Read-only (no permission gate).
+ */
+export async function getBudgetDrilldown(initiativeId) {
+  const id = Number(initiativeId);
+
+  const budgetsRes = await wixData.query('InitiativeBudgets')
+    .eq('initiativeLegacyId', id)
+    .descending('fiscalYear')
+    .limit(1000)
+    .find({ suppressAuth: true });
+
+  const budgets = budgetsRes.items.map(b => {
+    const personnel = b.personnel || 0;
+    const equipment = b.equipment || 0;
+    const operations = b.operations || 0;
+    const travel = b.travel || 0;
+    const personnelSpent = b.personnelSpent || 0;
+    const equipmentSpent = b.equipmentSpent || 0;
+    const operationsSpent = b.operationsSpent || 0;
+    const travelSpent = b.travelSpent || 0;
+    return {
+      budget_id: b.legacyId,
+      fiscal_year: b.fiscalYear,
+      department: b.department,
+      personnel, equipment, operations, travel,
+      personnel_spent: personnelSpent,
+      equipment_spent: equipmentSpent,
+      operations_spent: operationsSpent,
+      travel_spent: travelSpent,
+      total: personnel + equipment + operations + travel,
+      total_spent: personnelSpent + equipmentSpent + operationsSpent + travelSpent,
+      updated_at: b.updatedAt,
+    };
+  });
+
+  const historyRes = await wixData.query('BudgetHistory')
+    .eq('initiativeLegacyId', id)
+    .descending('createdAt')
+    .limit(20)
+    .find({ suppressAuth: true });
+
+  // resolve changed_by_name via UserProfiles
+  const userIds = Array.from(new Set(
+    historyRes.items.map(h => h.changedByUserLegacyId).filter(v => v != null)
+  ));
+  const userMap = new Map();
+  if (userIds.length) {
+    const ur = await wixData.query('UserProfiles')
+      .hasSome('legacyId', userIds)
+      .limit(1000)
+      .find({ suppressAuth: true });
+    for (const u of ur.items) {
+      const name = `${u.firstName || ''} ${u.lastName || ''}`.trim();
+      userMap.set(u.legacyId, name);
+    }
+  }
+
+  const history = historyRes.items.map(h => {
+    const personnel = h.personnel || 0;
+    const equipment = h.equipment || 0;
+    const operations = h.operations || 0;
+    const travel = h.travel || 0;
+    return {
+      history_id: h.legacyId,
+      fiscal_year: h.fiscalYear,
+      department: h.department,
+      personnel, equipment, operations, travel,
+      total: personnel + equipment + operations + travel,
+      created_at: h.createdAt,
+      changed_by_name: userMap.get(h.changedByUserLegacyId) || null,
+    };
+  });
+
+  return { budgets, history };
+}
+
+/**
+ * Main budget performance listing grouped by initiative, with filter options.
+ * Mirrors performance/budget GET when no initiativeId is provided.
+ * Read-only (no permission gate).
+ */
+export async function getBudgetPerformance({ fiscalYear, department } = {}) {
+  // All budgets (optionally filtered)
+  let budgetQuery = wixData.query('InitiativeBudgets').limit(1000);
+  if (fiscalYear) budgetQuery = budgetQuery.eq('fiscalYear', Number(fiscalYear));
+  if (department) budgetQuery = budgetQuery.eq('department', department);
+  const budgetsRes = await budgetQuery.find({ suppressAuth: true });
+  const budgetRows = budgetsRes.items;
+
+  // Distinct filter options (always full dataset, unfiltered)
+  const allBudgetsRes = await wixData.query('InitiativeBudgets')
+    .limit(1000)
+    .find({ suppressAuth: true });
+  const allBudgets = allBudgetsRes.items;
+
+  const fiscalYears = Array.from(
+    new Set(allBudgets.map(b => b.fiscalYear).filter(v => v != null))
+  ).sort((a, b) => b - a);
+
+  const departments = Array.from(
+    new Set(allBudgets.map(b => b.department).filter(v => v != null && v !== ''))
+  ).sort((a, b) => String(a).localeCompare(String(b)));
+
+  // All initiatives (LEFT JOIN base) ordered by name
+  const initiativesRes = await wixData.query('Initiatives')
+    .ascending('initiativeName')
+    .limit(1000)
+    .find({ suppressAuth: true });
+
+  // Group budgets by initiativeLegacyId
+  const budgetsByInitiative = new Map();
+  for (const b of budgetRows) {
+    const key = b.initiativeLegacyId;
+    if (!budgetsByInitiative.has(key)) budgetsByInitiative.set(key, []);
+    budgetsByInitiative.get(key).push(b);
+  }
+
+  const initiatives = initiativesRes.items.map(i => {
+    const entry = {
+      initiative_id: i.legacyId,
+      initiative_name: i.initiativeName,
+      description: i.description,
+      budgets: [],
+      personnel: 0, equipment: 0, operations: 0, travel: 0, total: 0,
+      personnel_spent: 0, equipment_spent: 0, operations_spent: 0, travel_spent: 0, total_spent: 0,
+    };
+    const rows = (budgetsByInitiative.get(i.legacyId) || [])
+      .slice()
+      .sort((a, b) => (b.fiscalYear || 0) - (a.fiscalYear || 0));
+    for (const b of rows) {
+      const personnel = b.personnel || 0;
+      const equipment = b.equipment || 0;
+      const operations = b.operations || 0;
+      const travel = b.travel || 0;
+      const personnelSpent = b.personnelSpent || 0;
+      const equipmentSpent = b.equipmentSpent || 0;
+      const operationsSpent = b.operationsSpent || 0;
+      const travelSpent = b.travelSpent || 0;
+      const total = personnel + equipment + operations + travel;
+      const totalSpent = personnelSpent + equipmentSpent + operationsSpent + travelSpent;
+      entry.budgets.push({
+        budget_id: b.legacyId,
+        fiscal_year: b.fiscalYear,
+        department: b.department,
+        personnel, equipment, operations, travel, total,
+        personnel_spent: personnelSpent,
+        equipment_spent: equipmentSpent,
+        operations_spent: operationsSpent,
+        travel_spent: travelSpent,
+        total_spent: totalSpent,
+        updated_at: b.updatedAt,
+      });
+      entry.personnel += personnel;
+      entry.equipment += equipment;
+      entry.operations += operations;
+      entry.travel += travel;
+      entry.total += total;
+      entry.personnel_spent += personnelSpent;
+      entry.equipment_spent += equipmentSpent;
+      entry.operations_spent += operationsSpent;
+      entry.travel_spent += travelSpent;
+      entry.total_spent += totalSpent;
+    }
+    return entry;
+  });
+
+  return { fiscalYears, departments, initiatives };
+}
+
+/* ------------------------------------------------------------------ *
+ * ADMIN — admin/budgets CRUD equivalents
+ * ------------------------------------------------------------------ */
+
+/**
+ * List budgets (admin), optionally filtered by initiative / fiscal year / department.
+ * Read-only (no permission gate).
+ */
+export async function listBudgets({ initiativeId, fiscalYear, department } = {}) {
+  const initId = parsePositiveInteger(initiativeId);
+  const fy = parsePositiveInteger(fiscalYear);
+  const dept = String(department || '').trim();
+
+  let q = wixData.query('InitiativeBudgets').limit(1000);
+  if (initId) q = q.eq('initiativeLegacyId', initId);
+  if (fy) q = q.eq('fiscalYear', fy);
+  const res = await q.find({ suppressAuth: true });
+
+  let rows = res.items;
+  // case-insensitive department filter (LOWER = LOWER in original)
+  if (dept) {
+    const lc = dept.toLowerCase();
+    rows = rows.filter(b => String(b.department || '').toLowerCase() === lc);
+  }
+
+  const nameMap = await buildInitiativeNameMap(rows.map(b => b.initiativeLegacyId));
+
+  const budgets = rows
+    .map(b => shapeBudget(b, nameMap.get(b.initiativeLegacyId)))
+    .sort((a, b) => {
+      if ((b.fiscal_year || 0) !== (a.fiscal_year || 0)) return (b.fiscal_year || 0) - (a.fiscal_year || 0);
+      const d = String(a.department || '').localeCompare(String(b.department || ''));
+      if (d !== 0) return d;
+      return String(a.initiative_name || '').localeCompare(String(b.initiative_name || ''));
+    });
+
+  return { success: true, budgets };
+}
+
+/**
+ * Full history for one budget (admin history_for view).
+ * Read-only (no permission gate).
+ */
+export async function getBudgetHistory(budgetId) {
+  const id = parsePositiveInteger(budgetId);
+  if (!id) return { success: true, history: [] };
+
+  const res = await wixData.query('BudgetHistory')
+    .eq('budgetLegacyId', id)
+    .descending('createdAt')
+    .limit(1000)
+    .find({ suppressAuth: true });
+
+  const rows = res.items;
+  const nameMap = await buildInitiativeNameMap(rows.map(h => h.initiativeLegacyId));
+
+  const userIds = Array.from(new Set(
+    rows.map(h => h.changedByUserLegacyId).filter(v => v != null)
+  ));
+  const emailMap = new Map();
+  if (userIds.length) {
+    const ur = await wixData.query('UserProfiles')
+      .hasSome('legacyId', userIds)
+      .limit(1000)
+      .find({ suppressAuth: true });
+    for (const u of ur.items) emailMap.set(u.legacyId, u.email);
+  }
+
+  const history = rows.map(h => ({
+    history_id: h.legacyId,
+    budget_id: h.budgetLegacyId,
+    initiative_id: h.initiativeLegacyId,
+    initiative_name: nameMap.get(h.initiativeLegacyId) || null,
+    fiscal_year: h.fiscalYear,
+    department: h.department,
+    personnel: h.personnel || 0,
+    equipment: h.equipment || 0,
+    operations: h.operations || 0,
+    travel: h.travel || 0,
+    changed_by_user_id: h.changedByUserLegacyId,
+    changed_by_email: emailMap.get(h.changedByUserLegacyId) || null,
+    created_at: h.createdAt,
+  }));
+
+  return { success: true, history };
+}
+
+/**
+ * Create a budget + history row. Requires budgets.manage.
+ * Returns { success, budget } or { error, status } object.
+ */
+export async function createBudget(body = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('budgets.manage')) throw new Error('Forbidden: budgets.manage');
+
+  const initiativeId = parsePositiveInteger(body.initiativeId);
+  const fiscalYear = parsePositiveInteger(body.fiscalYear);
+  const department = String(body.department || '').trim() || 'General';
+  const personnel = parsePositiveNumber(body.personnel);
+  const equipment = parsePositiveNumber(body.equipment);
+  const operations = parsePositiveNumber(body.operations);
+  const travel = parsePositiveNumber(body.travel);
+
+  if (!initiativeId) return { error: 'initiativeId is required', status: 400 };
+  if (!fiscalYear) return { error: 'fiscalYear is required', status: 400 };
+  if (personnel === null || equipment === null || operations === null || travel === null) {
+    return { error: 'All budget amounts must be non-negative numbers', status: 400 };
+  }
+
+  // Enforce UNIQUE(initiative_id, fiscal_year) — no DB constraint in Wix Data.
+  const dup = await wixData.query('InitiativeBudgets')
+    .eq('initiativeLegacyId', initiativeId)
+    .eq('fiscalYear', fiscalYear)
+    .limit(1)
+    .find({ suppressAuth: true });
+  if (dup.items.length) {
+    return { error: 'A budget already exists for this initiative and fiscal year', status: 409 };
+  }
+
+  const now = new Date().toISOString();
+  const budgetLegacyId = await nextLegacyId('InitiativeBudgets');
+
+  const inserted = await wixData.insert('InitiativeBudgets', {
+    legacyId: budgetLegacyId,
+    initiativeLegacyId: initiativeId,
+    fiscalYear,
+    department,
+    personnel,
+    equipment,
+    operations,
+    travel,
+    personnelSpent: 0,
+    equipmentSpent: 0,
+    operationsSpent: 0,
+    travelSpent: 0,
+    createdAt: now,
+    updatedAt: now,
+  }, { suppressAuth: true });
+
+  const historyLegacyId = await nextLegacyId('BudgetHistory');
+  await wixData.insert('BudgetHistory', {
+    legacyId: historyLegacyId,
+    budgetLegacyId,
+    initiativeLegacyId: initiativeId,
+    fiscalYear,
+    department,
+    personnel,
+    equipment,
+    operations,
+    travel,
+    changedByUserLegacyId: access.userLegacyId != null ? access.userLegacyId : null,
+    createdAt: now,
+  }, { suppressAuth: true });
+
+  const initiative = await getInitiativeByLegacyId(initiativeId);
+  return { success: true, budget: shapeBudget(inserted, initiative ? initiative.initiativeName : null) };
+}
+
+/**
+ * Update a budget + append history row. Requires budgets.manage.
+ */
+export async function updateBudget(body = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('budgets.manage')) throw new Error('Forbidden: budgets.manage');
+
+  const budgetId = parsePositiveInteger(body.budgetId);
+  const initiativeId = parsePositiveInteger(body.initiativeId);
+  const fiscalYear = parsePositiveInteger(body.fiscalYear);
+  const department = String(body.department || '').trim() || 'General';
+  const personnel = parsePositiveNumber(body.personnel);
+  const equipment = parsePositiveNumber(body.equipment);
+  const operations = parsePositiveNumber(body.operations);
+  const travel = parsePositiveNumber(body.travel);
+
+  if (!budgetId) return { error: 'budgetId is required', status: 400 };
+  if (!initiativeId) return { error: 'initiativeId is required', status: 400 };
+  if (!fiscalYear) return { error: 'fiscalYear is required', status: 400 };
+  if (personnel === null || equipment === null || operations === null || travel === null) {
+    return { error: 'All budget amounts must be non-negative numbers', status: 400 };
+  }
+
+  const existing = await getBudgetByLegacyId(budgetId);
+  if (!existing) return { error: 'Budget not found', status: 404 };
+
+  // Enforce UNIQUE(initiative_id, fiscal_year) excluding self.
+  const dup = await wixData.query('InitiativeBudgets')
+    .eq('initiativeLegacyId', initiativeId)
+    .eq('fiscalYear', fiscalYear)
+    .ne('legacyId', budgetId)
+    .limit(1)
+    .find({ suppressAuth: true });
+  if (dup.items.length) {
+    return { error: 'A budget already exists for this initiative and fiscal year', status: 409 };
+  }
+
+  const now = new Date().toISOString();
+
+  const updated = await wixData.update('InitiativeBudgets', {
+    _id: existing._id,
+    legacyId: existing.legacyId,
+    initiativeLegacyId: initiativeId,
+    fiscalYear,
+    department,
+    personnel,
+    equipment,
+    operations,
+    travel,
+    // preserve spent values + createdAt
+    personnelSpent: existing.personnelSpent || 0,
+    equipmentSpent: existing.equipmentSpent || 0,
+    operationsSpent: existing.operationsSpent || 0,
+    travelSpent: existing.travelSpent || 0,
+    createdAt: existing.createdAt,
+    updatedAt: now,
+  }, { suppressAuth: true });
+
+  const historyLegacyId = await nextLegacyId('BudgetHistory');
+  await wixData.insert('BudgetHistory', {
+    legacyId: historyLegacyId,
+    budgetLegacyId: budgetId,
+    initiativeLegacyId: initiativeId,
+    fiscalYear,
+    department,
+    personnel,
+    equipment,
+    operations,
+    travel,
+    changedByUserLegacyId: access.userLegacyId != null ? access.userLegacyId : null,
+    createdAt: now,
+  }, { suppressAuth: true });
+
+  const initiative = await getInitiativeByLegacyId(initiativeId);
+  return { success: true, budget: shapeBudget(updated, initiative ? initiative.initiativeName : null) };
+}
+
+/**
+ * Delete a budget and its history rows. Requires budgets.manage.
+ */
+export async function deleteBudget(budgetId) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('budgets.manage')) throw new Error('Forbidden: budgets.manage');
+
+  const id = parsePositiveInteger(budgetId);
+  if (!id) return { error: 'budget_id is required', status: 400 };
+
+  const existing = await getBudgetByLegacyId(id);
+  if (!existing) return { error: 'Budget not found', status: 404 };
+
+  // Remove dependent history rows first.
+  const historyRes = await wixData.query('BudgetHistory')
+    .eq('budgetLegacyId', id)
+    .limit(1000)
+    .find({ suppressAuth: true });
+  for (const h of historyRes.items) {
+    await wixData.remove('BudgetHistory', h._id, { suppressAuth: true });
+  }
+
+  await wixData.remove('InitiativeBudgets', existing._id, { suppressAuth: true });
+
+  return { success: true, budgetId: id };
+}

@@ -1,0 +1,1068 @@
+/* ============================================================================
+ * admin.jsw — Wix Velo classic backend web module
+ * Ported from TM17_ASRS Next.js routes:
+ *   /api/admin/roles, /api/admin/audit, /api/admin/users,
+ *   /api/user/profile, /api/audit-log, /api/categories,
+ *   /api/settings, /api/initiative-categories
+ *
+ * All collections are backend-only; every Wix Data call uses { suppressAuth: true }.
+ * Wix Data has no SQL joins — related lookups are done with separate queries by legacyId.
+ * ============================================================================ */
+
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+const SYSTEM_ROLES = ['admin', 'staff', 'public'];
+const MAX_CATEGORIES = 7;
+
+/* ----------------------------------------------------------------------------
+ * Internal helpers
+ * -------------------------------------------------------------------------- */
+
+const SUPPRESS = { suppressAuth: true };
+
+async function requirePermission(key) {
+  const access = await getCurrentAccess();
+  if (!access || !access.permissions || !access.permissions.includes(key)) {
+    throw new Error('Forbidden: ' + key);
+  }
+  return access;
+}
+
+// Fetch every item from a (possibly large) query, paging past the 1000-row cap.
+async function fetchAll(queryBuilder) {
+  const out = [];
+  let result = await queryBuilder.limit(1000).find(SUPPRESS);
+  out.push(...result.items);
+  while (result.hasNext()) {
+    result = await result.next();
+    out.push(...result.items);
+  }
+  return out;
+}
+
+async function findByLegacyId(collection, legacyId) {
+  const r = await wixData
+    .query(collection)
+    .eq('legacyId', Number(legacyId))
+    .limit(1)
+    .find(SUPPRESS);
+  return r.items[0] || null;
+}
+
+async function nextLegacyId(collection) {
+  const r = await wixData
+    .query(collection)
+    .descending('legacyId')
+    .limit(1)
+    .find(SUPPRESS);
+  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
+  return max + 1;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+// Mirror of the old logAudit() helper. Non-fatal: never throws.
+async function logAudit({ event, userEmail, targetType, targetId, reasonType, reasonText, payload }) {
+  try {
+    const legacyId = await nextLegacyId('AuditLog');
+    await wixData.insert(
+      'AuditLog',
+      {
+        legacyId,
+        event,
+        userEmail: userEmail || null,
+        targetType: targetType || null,
+        targetId: targetId != null ? String(targetId) : null,
+        reasonType: reasonType || null,
+        reasonText: reasonText || null,
+        payload: payload || null,
+        createdAt: nowIso(),
+      },
+      SUPPRESS
+    );
+  } catch (err) {
+    console.error('logAudit failed:', err && err.message ? err.message : err);
+  }
+}
+
+function normalizeRoleName(name) {
+  return String(name || '').trim().toLowerCase().replace(/\s+/g, '_');
+}
+
+/* ============================================================================
+ * ROLES  (was /api/admin/roles — gated on users.manage)
+ * ========================================================================== */
+
+/**
+ * List roles with their permissions and assigned-user counts.
+ * Returns { roles, allPermissions }.
+ */
+export async function listRoles() {
+  await requirePermission('users.manage');
+
+  // Distinct roles come from RolePermissions + UserProfiles. In the Wix model
+  // there is no user_type table, so the role name itself is the identity.
+  const [rolePerms, allPermissions, profiles] = await Promise.all([
+    fetchAll(wixData.query('RolePermissions')),
+    fetchAll(wixData.query('Permissions')),
+    fetchAll(wixData.query('UserProfiles')),
+  ]);
+
+  const permsByRole = {};
+  for (const rp of rolePerms) {
+    if (!permsByRole[rp.role]) permsByRole[rp.role] = [];
+    permsByRole[rp.role].push(rp.permissionKey);
+  }
+
+  const countByRole = {};
+  for (const p of profiles) {
+    const role = p.role || 'public';
+    countByRole[role] = (countByRole[role] || 0) + 1;
+  }
+
+  // Union of system roles + any role referenced by RolePermissions/profiles.
+  const roleNames = new Set(SYSTEM_ROLES);
+  Object.keys(permsByRole).forEach((r) => roleNames.add(r));
+  Object.keys(countByRole).forEach((r) => roleNames.add(r));
+
+  const roles = Array.from(roleNames).map((type) => ({
+    type,
+    is_system: SYSTEM_ROLES.includes(type),
+    permissions: permsByRole[type] || [],
+    user_count: countByRole[type] || 0,
+  }));
+
+  return {
+    roles,
+    allPermissions: allPermissions
+      .sort((a, b) => Number(a.legacyId) - Number(b.legacyId))
+      .map((p) => ({ legacyId: p.legacyId, key: p.key, label: p.label })),
+  };
+}
+
+/**
+ * Create a new (non-system) role and assign permission keys to it.
+ * @param {{name:string, permissions?:string[]}} input
+ */
+export async function createRole({ name, permissions } = {}) {
+  const access = await requirePermission('users.manage');
+
+  const normalizedName = normalizeRoleName(name);
+  if (!normalizedName) throw new Error('Role name is required');
+  if (SYSTEM_ROLES.includes(normalizedName)) {
+    throw new Error('Cannot create a role with a system role name');
+  }
+
+  // Existing role detection: any RolePermissions row or profile with this role.
+  const existingRP = await wixData
+    .query('RolePermissions')
+    .eq('role', normalizedName)
+    .limit(1)
+    .find(SUPPRESS);
+  const existingProfile = await wixData
+    .query('UserProfiles')
+    .eq('role', normalizedName)
+    .limit(1)
+    .find(SUPPRESS);
+  if (existingRP.items.length || existingProfile.items.length) {
+    throw new Error('A role with this name already exists');
+  }
+
+  const assigned = [];
+  if (Array.isArray(permissions) && permissions.length) {
+    for (const key of permissions) {
+      // Only assign keys that actually exist in Permissions.
+      const perm = await wixData
+        .query('Permissions')
+        .eq('key', key)
+        .limit(1)
+        .find(SUPPRESS);
+      if (!perm.items.length) continue;
+      const legacyId = await nextLegacyId('RolePermissions');
+      await wixData.insert(
+        'RolePermissions',
+        { legacyId, role: normalizedName, permissionKey: key },
+        SUPPRESS
+      );
+      assigned.push(key);
+    }
+  }
+
+  await logAudit({
+    event: 'role.created',
+    userEmail: access.email,
+    targetType: 'role',
+    targetId: normalizedName,
+    payload: { name: normalizedName, permissions },
+  });
+
+  return {
+    success: true,
+    role: {
+      type: normalizedName,
+      is_system: false,
+      permissions: assigned,
+      user_count: 0,
+    },
+  };
+}
+
+/**
+ * Update a role's permission set (and optionally rename a non-system role).
+ * @param {{role:string, permissions?:string[], name?:string}} input
+ * `role` is the current role name (identity).
+ */
+export async function updateRole({ role, permissions, name } = {}) {
+  const access = await requirePermission('users.manage');
+
+  if (!role) throw new Error('role is required');
+  const isSystem = SYSTEM_ROLES.includes(role);
+
+  if (role === 'admin' && Array.isArray(permissions) && !permissions.includes('users.manage')) {
+    throw new Error('Cannot remove User Management permission from the admin role');
+  }
+
+  let effectiveRole = role;
+
+  // Rename handling (only for non-system roles).
+  if (name) {
+    const normalizedName = normalizeRoleName(name);
+    if (isSystem && normalizedName !== role) {
+      throw new Error('Cannot rename a system role');
+    }
+    if (!isSystem && normalizedName && normalizedName !== role) {
+      const conflict = await wixData
+        .query('RolePermissions')
+        .eq('role', normalizedName)
+        .limit(1)
+        .find(SUPPRESS);
+      const conflictProfile = await wixData
+        .query('UserProfiles')
+        .eq('role', normalizedName)
+        .limit(1)
+        .find(SUPPRESS);
+      if (conflict.items.length || conflictProfile.items.length) {
+        throw new Error('A role with this name already exists');
+      }
+      // Re-point existing RolePermissions rows and UserProfiles to the new name.
+      const oldRP = await fetchAll(wixData.query('RolePermissions').eq('role', role));
+      for (const rp of oldRP) {
+        await wixData.update('RolePermissions', { ...rp, role: normalizedName }, SUPPRESS);
+      }
+      const oldProfiles = await fetchAll(wixData.query('UserProfiles').eq('role', role));
+      for (const p of oldProfiles) {
+        await wixData.update('UserProfiles', { ...p, role: normalizedName }, SUPPRESS);
+      }
+      effectiveRole = normalizedName;
+    }
+  }
+
+  // Replace the permission set.
+  if (Array.isArray(permissions)) {
+    const existing = await fetchAll(wixData.query('RolePermissions').eq('role', effectiveRole));
+    for (const rp of existing) {
+      await wixData.remove('RolePermissions', rp._id, SUPPRESS);
+    }
+    for (const key of permissions) {
+      const perm = await wixData.query('Permissions').eq('key', key).limit(1).find(SUPPRESS);
+      if (!perm.items.length) continue;
+      const legacyId = await nextLegacyId('RolePermissions');
+      await wixData.insert(
+        'RolePermissions',
+        { legacyId, role: effectiveRole, permissionKey: key },
+        SUPPRESS
+      );
+    }
+  }
+
+  await logAudit({
+    event: 'role.updated',
+    userEmail: access.email,
+    targetType: 'role',
+    targetId: effectiveRole,
+    payload: { name: effectiveRole, permissions },
+  });
+
+  return { success: true, message: 'Role updated' };
+}
+
+/**
+ * Delete a non-system role with no assigned users.
+ * @param {string} role
+ */
+export async function deleteRole(role) {
+  const access = await requirePermission('users.manage');
+
+  if (!role) throw new Error('role is required');
+  if (SYSTEM_ROLES.includes(role)) throw new Error('Cannot delete a system role');
+
+  const assignedUsers = await wixData
+    .query('UserProfiles')
+    .eq('role', role)
+    .count(SUPPRESS);
+  if (assignedUsers > 0) {
+    throw new Error(`Cannot delete role: ${assignedUsers} user(s) are still assigned to it`);
+  }
+
+  const rps = await fetchAll(wixData.query('RolePermissions').eq('role', role));
+  for (const rp of rps) {
+    await wixData.remove('RolePermissions', rp._id, SUPPRESS);
+  }
+
+  await logAudit({
+    event: 'role.deleted',
+    userEmail: access.email,
+    targetType: 'role',
+    targetId: role,
+    payload: { name: role },
+  });
+
+  return { success: true, message: 'Role deleted' };
+}
+
+/* ============================================================================
+ * AUDIT  (was /api/admin/audit and /api/audit-log — gated on audit.view)
+ * ========================================================================== */
+
+/**
+ * Admin audit search (port of /api/admin/audit GET).
+ * Supports free-text q, date range, limit/offset paging, and CSV export.
+ * @param {{q?:string,dateFrom?:string,dateTo?:string,limit?:number,offset?:number,exportCsv?:boolean}} opts
+ * Returns { success, total, rows } or { csv } when exportCsv is true.
+ */
+export async function searchAuditLog(opts = {}) {
+  await requirePermission('audit.view');
+
+  const q = opts.q || '';
+  const dateFrom = opts.dateFrom || '';
+  const dateTo = opts.dateTo || '';
+  const limit = Math.min(Number(opts.limit || 50), 1000);
+  const offset = Number(opts.offset || 0);
+  const exportCsv = opts.exportCsv === true;
+
+  // Build the base (date-bounded) query separately so it can be reused for the
+  // free-text OR-group, count, paged read, and CSV export without aliasing.
+  function buildQuery() {
+    let query = wixData.query('AuditLog');
+    if (q) {
+      query = query
+        .contains('userEmail', q)
+        .or(wixData.query('AuditLog').contains('event', q))
+        .or(wixData.query('AuditLog').contains('targetType', q))
+        .or(wixData.query('AuditLog').contains('targetId', q));
+    }
+    if (dateFrom) query = query.ge('createdAt', dateFrom);
+    if (dateTo) {
+      const upper = dateTo.length === 10 ? `${dateTo}T23:59:59.999Z` : dateTo;
+      query = query.le('createdAt', upper);
+    }
+    return query;
+  }
+
+  const total = await buildQuery().count(SUPPRESS);
+
+  if (exportCsv) {
+    const allRows = await fetchAll(buildQuery().descending('createdAt'));
+    const header = ['legacyId', 'createdAt', 'event', 'userEmail', 'targetType', 'targetId', 'payload'];
+    const escapeCell = (v) => {
+      if (v == null) return '';
+      const s = typeof v === 'string' ? v : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+      return s.includes(',') || s.includes('\n') || s.includes('"')
+        ? `"${s.replace(/"/g, '""')}"`
+        : s;
+    };
+    const lines = [header.join(',')];
+    for (const r of allRows) {
+      lines.push(
+        [r.legacyId, r.createdAt, r.event, r.userEmail, r.targetType, r.targetId, r.payload]
+          .map(escapeCell)
+          .join(',')
+      );
+    }
+    return {
+      csv: lines.join('\n'),
+      filename: `audit_log_export_${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  }
+
+  const rows = await buildQuery()
+    .descending('createdAt')
+    .skip(offset)
+    .limit(limit)
+    .find(SUPPRESS);
+
+  return { success: true, total, rows: rows.items };
+}
+
+/**
+ * Paginated audit log (port of /api/audit-log GET).
+ * @param {{page?:number,limit?:number,action?:string,entity?:string,startDate?:string,endDate?:string,search?:string}} opts
+ * Returns { entries, pagination }.
+ */
+export async function getAuditLog(opts = {}) {
+  await requirePermission('audit.view');
+
+  const page = Math.max(1, parseInt(opts.page || 1, 10));
+  const limit = Math.min(200, Math.max(1, parseInt(opts.limit || 50, 10)));
+  const offset = (page - 1) * limit;
+
+  const action = opts.action || '';
+  const entity = opts.entity || '';
+  const startDate = opts.startDate || '';
+  const endDate = opts.endDate || '';
+  const search = opts.search || '';
+
+  function buildQuery() {
+    let query = wixData.query('AuditLog');
+    // action filter matched old "event LIKE %.<action>" — emulate with endsWith.
+    if (action) query = query.endsWith('event', '.' + action);
+    if (entity) query = query.eq('targetType', entity);
+    if (startDate) query = query.ge('createdAt', startDate);
+    if (endDate) {
+      const upper = endDate.length === 10 ? `${endDate}T23:59:59.999Z` : endDate;
+      query = query.le('createdAt', upper);
+    }
+    if (search) {
+      query = query
+        .contains('event', search)
+        .or(wixData.query('AuditLog').contains('userEmail', search))
+        .or(wixData.query('AuditLog').contains('targetType', search))
+        .or(wixData.query('AuditLog').contains('reasonText', search));
+    }
+    return query;
+  }
+
+  const total = await buildQuery().count(SUPPRESS);
+  const rows = await buildQuery()
+    .descending('createdAt')
+    .skip(offset)
+    .limit(limit)
+    .find(SUPPRESS);
+
+  return {
+    entries: rows.items,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+}
+
+/* ============================================================================
+ * USERS  (was /api/admin/users — gated on users.manage)
+ * In Wix, Members handles auth/passwords/verification & invite emails.
+ * These functions manage the UserProfiles mirror only.
+ * ========================================================================== */
+
+/**
+ * List all staff/public/admin user profiles, ordered by role then name.
+ * Returns { success, users, total }.
+ */
+export async function listUsers() {
+  await requirePermission('users.manage');
+
+  const allowed = ['public', 'staff', 'admin'];
+  const profiles = await fetchAll(wixData.query('UserProfiles'));
+  const users = profiles
+    .filter((u) => allowed.includes(u.role))
+    .map((u) => ({
+      legacyId: u.legacyId,
+      memberId: u.memberId,
+      first_name: u.firstName,
+      last_name: u.lastName,
+      email: u.email,
+      phone_number: u.phone,
+      user_type: u.role,
+    }))
+    .sort((a, b) => {
+      const rankOrder = { admin: 3, staff: 2, public: 1 };
+      const ra = rankOrder[a.user_type] || 0;
+      const rb = rankOrder[b.user_type] || 0;
+      if (rb !== ra) return rb - ra;
+      const la = (a.last_name || '').toLowerCase();
+      const lb = (b.last_name || '').toLowerCase();
+      if (la !== lb) return la < lb ? -1 : 1;
+      const fa = (a.first_name || '').toLowerCase();
+      const fb = (b.first_name || '').toLowerCase();
+      return fa < fb ? -1 : fa > fb ? 1 : 0;
+    });
+
+  return { success: true, users, total: users.length };
+}
+
+/**
+ * Create a user profile record (the invite-email/verification flow is handled
+ * by Wix Members on the frontend; this persists the profile + role).
+ * @param {{first_name:string,last_name:string,email:string,user_type:string,phone_number?:string,memberId?:string}} body
+ */
+export async function createUser(body = {}) {
+  const access = await requirePermission('users.manage');
+
+  const firstName = String(body.first_name || '').trim();
+  const lastName = String(body.last_name || '').trim();
+  const email = String(body.email || '').trim().toLowerCase();
+  const userType = body.user_type;
+  const phone = body.phone_number ? String(body.phone_number).replace(/\D/g, '') : null;
+
+  if (!firstName || !lastName || !email || !userType) {
+    throw new Error('All fields are required (first_name, last_name, email, user_type)');
+  }
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) throw new Error('Invalid email format');
+
+  // Validate role exists (system role or a defined RolePermissions role).
+  if (!SYSTEM_ROLES.includes(userType)) {
+    const roleExists = await wixData
+      .query('RolePermissions')
+      .eq('role', userType)
+      .limit(1)
+      .find(SUPPRESS);
+    if (!roleExists.items.length) throw new Error('Invalid role');
+  }
+
+  if (phone && !/^\d{10}$/.test(phone)) {
+    throw new Error('Phone number must be 10 digits');
+  }
+
+  const existing = await wixData
+    .query('UserProfiles')
+    .eq('email', email)
+    .limit(1)
+    .find(SUPPRESS);
+  if (existing.items.length) {
+    throw new Error('A user with this email already exists');
+  }
+
+  const legacyId = await nextLegacyId('UserProfiles');
+  const inserted = await wixData.insert(
+    'UserProfiles',
+    {
+      legacyId,
+      memberId: body.memberId || null,
+      email,
+      firstName,
+      lastName,
+      phone: phone || null,
+      role: userType,
+    },
+    SUPPRESS
+  );
+
+  await logAudit({
+    event: 'user.created',
+    userEmail: access.email,
+    targetType: 'user',
+    targetId: String(legacyId),
+    payload: { email, role: userType },
+  });
+
+  return {
+    success: true,
+    message: `User profile created for ${email}.`,
+    user: {
+      legacyId: inserted.legacyId,
+      first_name: firstName,
+      last_name: lastName,
+      email,
+      user_type: userType,
+    },
+  };
+}
+
+/**
+ * Change a user's role.
+ * @param {{legacyId:number, new_role:string}} input
+ */
+export async function updateUserRole({ legacyId, new_role } = {}) {
+  const access = await requirePermission('users.manage');
+
+  if (!legacyId || !new_role) throw new Error('legacyId and new_role are required');
+
+  if (!SYSTEM_ROLES.includes(new_role)) {
+    const roleExists = await wixData
+      .query('RolePermissions')
+      .eq('role', new_role)
+      .limit(1)
+      .find(SUPPRESS);
+    if (!roleExists.items.length) throw new Error('Invalid role');
+  }
+
+  const target = await findByLegacyId('UserProfiles', legacyId);
+  if (!target) throw new Error('User not found');
+
+  if (target.email === access.email && new_role !== 'admin') {
+    throw new Error('You cannot demote your own account');
+  }
+
+  const oldRole = target.role;
+  await wixData.update('UserProfiles', { ...target, role: new_role }, SUPPRESS);
+
+  await logAudit({
+    event: 'user.updated',
+    userEmail: access.email,
+    targetType: 'user',
+    targetId: String(legacyId),
+    payload: { email: target.email, changes: { role: { from: oldRole, to: new_role } } },
+  });
+
+  return { success: true, message: `User role updated to ${new_role}` };
+}
+
+/**
+ * Delete a user profile.
+ * @param {number} legacyId
+ */
+export async function deleteUser(legacyId) {
+  const access = await requirePermission('users.manage');
+
+  if (!legacyId) throw new Error('legacyId is required');
+
+  const target = await findByLegacyId('UserProfiles', legacyId);
+  if (!target) throw new Error('User not found');
+
+  if (target.email === access.email) {
+    throw new Error('You cannot delete your own account');
+  }
+
+  await wixData.remove('UserProfiles', target._id, SUPPRESS);
+
+  await logAudit({
+    event: 'user.deleted',
+    userEmail: access.email,
+    targetType: 'user',
+    targetId: String(legacyId),
+    payload: { deletedEmail: target.email },
+  });
+
+  return { success: true, message: 'User deleted successfully' };
+}
+
+/* ============================================================================
+ * SELF-SERVICE PROFILE  (was /api/user/profile)
+ * Requires only a signed-in member. Password/profile-picture handled by Wix
+ * Members; here we manage the UserProfiles mirror + read submission history.
+ * ========================================================================== */
+
+/**
+ * Get the current member's profile and their submission history.
+ * Returns { user, submissions }.
+ */
+export async function getMyProfile() {
+  const access = await getCurrentAccess();
+  if (!access || !access.email) throw new Error('Not authenticated');
+
+  let profile = null;
+  if (access.legacyId != null) {
+    profile = await findByLegacyId('UserProfiles', access.legacyId);
+  }
+  if (!profile && access.email) {
+    const r = await wixData
+      .query('UserProfiles')
+      .eq('email', String(access.email).toLowerCase())
+      .limit(1)
+      .find(SUPPRESS);
+    profile = r.items[0] || null;
+  }
+  if (!profile) throw new Error('User not found');
+
+  const user = {
+    legacyId: profile.legacyId,
+    memberId: profile.memberId,
+    first_name: profile.firstName,
+    last_name: profile.lastName,
+    email: profile.email,
+    phone_number: profile.phone,
+    user_type: profile.role,
+  };
+
+  // Submissions made by this user, with initiative name resolved separately.
+  const subs = await fetchAll(
+    wixData.query('Submissions').eq('submittedByUserLegacyId', Number(profile.legacyId))
+  );
+  subs.sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+
+  const initiativeNameById = {};
+  for (const s of subs) {
+    const id = s.initiativeLegacyId;
+    if (id != null && !(id in initiativeNameById)) {
+      const init = await findByLegacyId('Initiatives', id);
+      initiativeNameById[id] = init ? init.initiativeName : null;
+    }
+  }
+
+  const submissions = subs.map((s) => ({
+    legacyId: s.legacyId,
+    submitted_at: s.submittedAt,
+    initiative_name: initiativeNameById[s.initiativeLegacyId] || null,
+  }));
+
+  return { user, submissions };
+}
+
+/**
+ * Update the current member's profile fields (name, email, phone).
+ * Password and profile-picture changes are handled by Wix Members APIs and are
+ * intentionally not part of this data-layer function (see caveats).
+ * @param {{first_name:string,last_name:string,email:string,phone_number?:string}} body
+ */
+export async function updateMyProfile(body = {}) {
+  const access = await getCurrentAccess();
+  if (!access || !access.email) throw new Error('Not authenticated');
+
+  const firstName = String(body.first_name || '').trim();
+  const lastName = String(body.last_name || '').trim();
+  const email = String(body.email || '').trim().toLowerCase();
+
+  if (!firstName || !lastName || !email) {
+    throw new Error('First name, last name, and email are required');
+  }
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) throw new Error('Invalid email format');
+  if (body.phone_number && !/^\d{10}$/.test(String(body.phone_number).replace(/\D/g, ''))) {
+    throw new Error('Phone number must be 10 digits');
+  }
+
+  let profile = access.legacyId != null
+    ? await findByLegacyId('UserProfiles', access.legacyId)
+    : null;
+  if (!profile) {
+    const r = await wixData
+      .query('UserProfiles')
+      .eq('email', String(access.email).toLowerCase())
+      .limit(1)
+      .find(SUPPRESS);
+    profile = r.items[0] || null;
+  }
+  if (!profile) throw new Error('User not found');
+
+  // Email uniqueness (exclude self).
+  const conflict = await wixData
+    .query('UserProfiles')
+    .eq('email', email)
+    .ne('legacyId', Number(profile.legacyId))
+    .limit(1)
+    .find(SUPPRESS);
+  if (conflict.items.length) {
+    throw new Error('That email is already in use by another account');
+  }
+
+  const updated = await wixData.update(
+    'UserProfiles',
+    {
+      ...profile,
+      firstName,
+      lastName,
+      email,
+      phone: body.phone_number ? String(body.phone_number).replace(/\D/g, '') : null,
+    },
+    SUPPRESS
+  );
+
+  return {
+    success: true,
+    user: {
+      legacyId: updated.legacyId,
+      first_name: updated.firstName,
+      last_name: updated.lastName,
+      email: updated.email,
+      phone_number: updated.phone,
+      user_type: updated.role,
+    },
+  };
+}
+
+/**
+ * Delete the current member's own profile.
+ * Guards against deleting the last admin.
+ */
+export async function deleteMyProfile() {
+  const access = await getCurrentAccess();
+  if (!access || !access.email) throw new Error('Not authenticated');
+
+  let profile = access.legacyId != null
+    ? await findByLegacyId('UserProfiles', access.legacyId)
+    : null;
+  if (!profile) {
+    const r = await wixData
+      .query('UserProfiles')
+      .eq('email', String(access.email).toLowerCase())
+      .limit(1)
+      .find(SUPPRESS);
+    profile = r.items[0] || null;
+  }
+  if (!profile) throw new Error('User not found');
+
+  if (access.permissions && access.permissions.includes('users.manage')) {
+    const adminCount = await wixData
+      .query('UserProfiles')
+      .eq('role', 'admin')
+      .count(SUPPRESS);
+    if (adminCount <= 1) {
+      throw new Error('Cannot delete the only admin account. Promote another user to admin first.');
+    }
+  }
+
+  await wixData.remove('UserProfiles', profile._id, SUPPRESS);
+  return { success: true, message: 'Account deleted.' };
+}
+
+/* ============================================================================
+ * CATEGORIES  (was /api/categories — gated on initiatives.manage)
+ * ========================================================================== */
+
+/**
+ * List all categories, newest first.
+ * Returns { success, categories, total }.
+ */
+export async function listCategories() {
+  await requirePermission('initiatives.manage');
+  const categories = await fetchAll(wixData.query('Categories').descending('createdAt'));
+  return { success: true, categories, total: categories.length };
+}
+
+/**
+ * Create a category (max 7, unique name).
+ * @param {{category_name:string, description?:string}} body
+ */
+export async function createCategory(body = {}) {
+  const access = await requirePermission('initiatives.manage');
+
+  const name = body.category_name;
+  if (!name || !name.trim()) throw new Error('Missing required field: category_name');
+  const trimmedName = name.trim();
+
+  const count = await wixData.query('Categories').count(SUPPRESS);
+  if (count >= MAX_CATEGORIES) {
+    throw new Error(`Cannot create more than ${MAX_CATEGORIES} categories`);
+  }
+
+  const existing = await wixData
+    .query('Categories')
+    .eq('categoryName', trimmedName)
+    .limit(1)
+    .find(SUPPRESS);
+  if (existing.items.length) {
+    throw new Error('Category with this name already exists');
+  }
+
+  const legacyId = await nextLegacyId('Categories');
+  const ts = nowIso();
+  const newCategory = await wixData.insert(
+    'Categories',
+    {
+      legacyId,
+      categoryName: trimmedName,
+      description: body.description ? body.description.trim() : null,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    SUPPRESS
+  );
+
+  await logAudit({
+    event: 'category.created',
+    userEmail: access.email,
+    targetType: 'category',
+    targetId: String(legacyId),
+    payload: { category_name: trimmedName, description: body.description || null },
+  });
+
+  return { success: true, category: newCategory };
+}
+
+/* ============================================================================
+ * INITIATIVE-CATEGORIES  (was /api/initiative-categories — initiatives.manage)
+ * ========================================================================== */
+
+/**
+ * List initiative<->category links, with names resolved by separate lookups.
+ * @param {{initiativeLegacyId?:number, categoryLegacyId?:number}} filter
+ * Returns { success, relationships, total }.
+ */
+export async function listInitiativeCategories(filter = {}) {
+  await requirePermission('initiatives.manage');
+
+  let query = wixData.query('InitiativeCategories');
+  if (filter.initiativeLegacyId) {
+    query = query.eq('initiativeLegacyId', Number(filter.initiativeLegacyId));
+  } else if (filter.categoryLegacyId) {
+    query = query.eq('categoryLegacyId', Number(filter.categoryLegacyId));
+  }
+
+  const links = await fetchAll(query.descending('addedAt'));
+
+  // Resolve initiative + category names with cached per-id lookups.
+  const initNames = {};
+  const catNames = {};
+  const relationships = [];
+  for (const link of links) {
+    const iId = link.initiativeLegacyId;
+    const cId = link.categoryLegacyId;
+    if (iId != null && !(iId in initNames)) {
+      const i = await findByLegacyId('Initiatives', iId);
+      initNames[iId] = i ? i.initiativeName : null;
+    }
+    if (cId != null && !(cId in catNames)) {
+      const c = await findByLegacyId('Categories', cId);
+      catNames[cId] = c ? c.categoryName : null;
+    }
+    relationships.push({
+      ...link,
+      initiative_name: initNames[iId] || null,
+      category_name: catNames[cId] || null,
+    });
+  }
+
+  return { success: true, relationships, total: relationships.length };
+}
+
+/**
+ * Link an initiative to a category.
+ * @param {{initiativeLegacyId:number, categoryLegacyId:number}} input
+ */
+export async function linkInitiativeCategory({ initiativeLegacyId, categoryLegacyId } = {}) {
+  await requirePermission('initiatives.manage');
+
+  if (!initiativeLegacyId || !categoryLegacyId) {
+    throw new Error('Missing required fields: initiativeLegacyId and categoryLegacyId');
+  }
+
+  const initiative = await findByLegacyId('Initiatives', initiativeLegacyId);
+  if (!initiative) throw new Error('Initiative not found');
+
+  const category = await findByLegacyId('Categories', categoryLegacyId);
+  if (!category) throw new Error('Category not found');
+
+  // Uniqueness check (no DB unique constraint in Wix Data).
+  const existing = await wixData
+    .query('InitiativeCategories')
+    .eq('initiativeLegacyId', Number(initiativeLegacyId))
+    .eq('categoryLegacyId', Number(categoryLegacyId))
+    .limit(1)
+    .find(SUPPRESS);
+  if (existing.items.length) {
+    throw new Error('Initiative is already assigned to this category');
+  }
+
+  const legacyId = await nextLegacyId('InitiativeCategories');
+  const inserted = await wixData.insert(
+    'InitiativeCategories',
+    {
+      legacyId,
+      initiativeLegacyId: Number(initiativeLegacyId),
+      categoryLegacyId: Number(categoryLegacyId),
+      addedAt: nowIso(),
+    },
+    SUPPRESS
+  );
+
+  return {
+    success: true,
+    message: 'Initiative added to category',
+    initiativeCategoryLegacyId: inserted.legacyId,
+  };
+}
+
+/**
+ * Unlink an initiative from a category.
+ * @param {{initiativeLegacyId:number, categoryLegacyId:number}} input
+ */
+export async function unlinkInitiativeCategory({ initiativeLegacyId, categoryLegacyId } = {}) {
+  await requirePermission('initiatives.manage');
+
+  if (!initiativeLegacyId || !categoryLegacyId) {
+    throw new Error('Missing required fields: initiativeLegacyId and categoryLegacyId');
+  }
+
+  const matches = await fetchAll(
+    wixData
+      .query('InitiativeCategories')
+      .eq('initiativeLegacyId', Number(initiativeLegacyId))
+      .eq('categoryLegacyId', Number(categoryLegacyId))
+  );
+  if (!matches.length) throw new Error('Relationship not found');
+
+  for (const m of matches) {
+    await wixData.remove('InitiativeCategories', m._id, SUPPRESS);
+  }
+
+  return { success: true, message: 'Initiative removed from category' };
+}
+
+/* ============================================================================
+ * SETTINGS  (was /api/settings — admin only)
+ * In SQLite this was app_settings keyed by `key`. The Wix AppSettings model has
+ * { legacyId, value, updatedAt } and uses legacyId as the natural key, so we
+ * key settings rows by their legacyId. The OpenAI key is stored as the `value`
+ * of the AppSettings row whose value object carries { settingKey:'openai_api_key' }.
+ * For external OpenAI calls in Wix, prefer wix-secrets-backend (see caveats).
+ * ========================================================================== */
+
+const OPENAI_SETTING_KEY = 'openai_api_key';
+
+async function findSettingByKey(settingKey) {
+  // value is stored as an object { settingKey, raw }.
+  const all = await fetchAll(wixData.query('AppSettings'));
+  return all.find((s) => s.value && s.value.settingKey === settingKey) || null;
+}
+
+/**
+ * Get masked OpenAI configuration status (admin only).
+ * Returns { openai_configured, openai_source, openai_key_hint }.
+ */
+export async function getSettings() {
+  // Original used 'admin.manage' (not in the allowed key list); mapped to users.manage.
+  await requirePermission('users.manage');
+
+  const row = await findSettingByKey(OPENAI_SETTING_KEY);
+  const raw = row && row.value ? row.value.raw : null;
+  const hasKey = !!raw;
+
+  return {
+    openai_configured: hasKey,
+    openai_source: hasKey ? 'database' : 'none',
+    openai_key_hint: hasKey ? `sk-...${String(raw).slice(-4)}` : null,
+  };
+}
+
+/**
+ * Update settings (admin only). Currently the OpenAI API key.
+ * @param {{openai_api_key?:string}} body
+ */
+export async function updateSettings(body = {}) {
+  await requirePermission('users.manage');
+
+  if (body.openai_api_key !== undefined) {
+    const key = String(body.openai_api_key).trim();
+    const existing = await findSettingByKey(OPENAI_SETTING_KEY);
+
+    if (key) {
+      const value = { settingKey: OPENAI_SETTING_KEY, raw: key };
+      if (existing) {
+        await wixData.update(
+          'AppSettings',
+          { ...existing, value, updatedAt: nowIso() },
+          SUPPRESS
+        );
+      } else {
+        const legacyId = await nextLegacyId('AppSettings');
+        await wixData.insert(
+          'AppSettings',
+          { legacyId, value, updatedAt: nowIso() },
+          SUPPRESS
+        );
+      }
+    } else if (existing) {
+      // Empty string = remove the key.
+      await wixData.remove('AppSettings', existing._id, SUPPRESS);
+    }
+  }
+
+  return { success: true };
+}

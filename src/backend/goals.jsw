@@ -1,0 +1,505 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+// ── Constants ────────────────────────────────────────────────────────────
+const ALLOWED_FIELDS = [
+  'goalName',
+  'description',
+  'targetMetric',
+  'targetValue',
+  'currentValue',
+  'weight',
+  'scoringMethod',
+  'deadline',
+];
+
+// ── Scoring helpers ──────────────────────────────────────────────────────
+function computeGoalScore(goal) {
+  const currentValue = Number(goal.currentValue);
+  const targetValue = Number(goal.targetValue);
+  switch (goal.scoringMethod) {
+    case 'linear':
+      if (targetValue === 0) return 0;
+      return Math.min((currentValue / targetValue) * 100, 100);
+    case 'threshold':
+      return currentValue >= targetValue ? 100 : 0;
+    case 'binary':
+      return currentValue > 0 ? 100 : 0;
+    default:
+      return 0;
+  }
+}
+
+function computeOverallScore(goals) {
+  if (goals.length === 0) return 0;
+  let weightedSum = 0;
+  let totalWeight = 0;
+  for (const goal of goals) {
+    const score = computeGoalScore(goal);
+    weightedSum += score * Number(goal.weight);
+    totalWeight += Number(goal.weight);
+  }
+  if (totalWeight === 0) return 0;
+  return parseFloat((weightedSum / totalWeight).toFixed(2));
+}
+
+function getDaysUntilDeadline(deadline) {
+  if (!deadline) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const deadlineDate = new Date(deadline);
+  deadlineDate.setHours(0, 0, 0, 0);
+  const diffTime = deadlineDate - today;
+  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+}
+
+function sameUpdatedAt(clientVal, serverVal) {
+  return String(clientVal == null ? '' : clientVal).trim() === String(serverVal == null ? '' : serverVal).trim();
+}
+
+function isValidWeightStrict(weight) {
+  const n = Number(weight);
+  return Number.isFinite(n) && n > 1 && n < 100;
+}
+
+function isValidWeightInclusive(weight) {
+  const n = Number(weight);
+  return Number.isFinite(n) && n >= 1 && n <= 100;
+}
+
+// ── Generic helpers ──────────────────────────────────────────────────────
+async function findByLegacyId(collection, legacyId) {
+  const r = await wixData.query(collection)
+    .eq('legacyId', Number(legacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0];
+}
+
+async function nextLegacyId(collection) {
+  const r = await wixData.query(collection)
+    .descending('legacyId')
+    .limit(1)
+    .find({ suppressAuth: true });
+  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
+  return max + 1;
+}
+
+async function logAudit(opts) {
+  const { event, userEmail, targetType, targetId, payload } = opts || {};
+  try {
+    const legacyId = await nextLegacyId('AuditLog');
+    await wixData.insert('AuditLog', {
+      legacyId,
+      event,
+      userEmail: userEmail || '',
+      targetType: targetType || null,
+      targetId: targetId != null ? String(targetId) : null,
+      reasonType: null,
+      reasonText: null,
+      payload: payload || {},
+      createdAt: new Date().toISOString(),
+    }, { suppressAuth: true });
+  } catch (e) {
+    // Auditing must never break the primary operation.
+  }
+}
+
+// Record a progress-history snapshot for a goal.
+async function recordProgressSnapshot(goal) {
+  const legacyId = await nextLegacyId('GoalProgressHistory');
+  await wixData.insert('GoalProgressHistory', {
+    legacyId,
+    goalLegacyId: Number(goal.legacyId),
+    initiativeLegacyId: Number(goal.initiativeLegacyId),
+    recordedValue: goal.currentValue,
+    targetValue: goal.targetValue,
+    score: parseFloat(computeGoalScore(goal).toFixed(2)),
+    recordedAt: new Date().toISOString(),
+  }, { suppressAuth: true });
+}
+
+// Apply a partial patch to a Goal record. Records progress history when currentValue changes.
+async function performGoalUpdate(existing, updates, ctx) {
+  const userEmail = (ctx || {}).userEmail;
+
+  if (updates.scoringMethod && !['linear', 'threshold', 'binary'].includes(updates.scoringMethod)) {
+    return { error: 'Invalid scoring_method. Must be: linear, threshold, or binary' };
+  }
+  if (updates.weight !== undefined && !isValidWeightInclusive(updates.weight)) {
+    return { error: 'Weight must be greater than 1 and less than 100' };
+  }
+
+  const patch = {};
+  for (const field of ALLOWED_FIELDS) {
+    if (updates[field] !== undefined) patch[field] = updates[field];
+  }
+  if (Object.keys(patch).length === 0) {
+    return { error: 'No valid fields to update' };
+  }
+
+  const merged = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+  await wixData.update('Goals', merged, { suppressAuth: true });
+
+  if (updates.currentValue !== undefined) {
+    await recordProgressSnapshot(merged);
+  }
+
+  const changes = {};
+  for (const field of ALLOWED_FIELDS) {
+    if (updates[field] !== undefined && updates[field] !== existing[field]) {
+      changes[field] = { from: existing[field], to: updates[field] };
+    }
+  }
+
+  await logAudit({
+    event: 'goal.updated',
+    userEmail,
+    targetType: 'goal',
+    targetId: String(merged.legacyId),
+    payload: {
+      goal_name: merged.goalName,
+      initiative_id: merged.initiativeLegacyId,
+      changes,
+    },
+  });
+
+  return { goal: merged };
+}
+
+function decorateGoal(goal) {
+  return {
+    ...goal,
+    score: parseFloat(computeGoalScore(goal).toFixed(2)),
+    daysUntilDeadline: getDaysUntilDeadline(goal.deadline),
+  };
+}
+
+// ── Exported endpoints ───────────────────────────────────────────────────
+
+// GET /api/goals — fetch goals for an initiative with computed scores.
+export async function listGoals(initiativeId) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('goals.manage')) throw new Error('Forbidden: goals.manage');
+
+  if (initiativeId == null) {
+    return { error: 'Missing required parameter: initiativeId' };
+  }
+
+  const r = await wixData.query('Goals')
+    .eq('initiativeLegacyId', Number(initiativeId))
+    .ascending('createdAt')
+    .limit(1000)
+    .find({ suppressAuth: true });
+
+  const initiative = await findByLegacyId('Initiatives', initiativeId);
+  const initiativeName = initiative ? initiative.initiativeName : null;
+
+  const goals = r.items.map((g) => ({ ...g, initiativeName }));
+  const goalsWithScores = goals.map(decorateGoal);
+  const overallScore = computeOverallScore(goals);
+
+  return {
+    goals: goalsWithScores,
+    overallScore,
+    initiativeId: parseInt(initiativeId, 10),
+  };
+}
+
+// GET /api/goals/initiatives — all initiatives for the goals page dropdown.
+export async function listGoalInitiatives() {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('goals.manage')) throw new Error('Forbidden: goals.manage');
+
+  const r = await wixData.query('Initiatives')
+    .ascending('initiativeName')
+    .limit(1000)
+    .find({ suppressAuth: true });
+
+  const initiatives = r.items.map((i) => ({
+    initiative_id: i.legacyId,
+    initiative_name: i.initiativeName,
+  }));
+
+  return { initiatives };
+}
+
+// POST /api/goals — create a new goal.
+export async function createGoal(body) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('goals.manage')) throw new Error('Forbidden: goals.manage');
+
+  const {
+    initiative_id,
+    goal_name,
+    description,
+    target_metric,
+    target_value,
+    current_value,
+    weight,
+    scoring_method,
+    deadline,
+  } = body || {};
+
+  if (!initiative_id || !goal_name || !target_metric || target_value == null || !weight || !scoring_method) {
+    return { error: 'Missing required fields: initiative_id, goal_name, target_metric, target_value, weight, scoring_method' };
+  }
+  if (!['linear', 'threshold', 'binary'].includes(scoring_method)) {
+    return { error: 'Invalid scoring_method. Must be: linear, threshold, or binary' };
+  }
+  if (!isValidWeightStrict(weight)) {
+    return { error: 'Weight must be greater than 1 and less than 100' };
+  }
+
+  const initiative = await findByLegacyId('Initiatives', initiative_id);
+  if (!initiative) {
+    return { error: 'Initiative not found' };
+  }
+
+  const legacyId = await nextLegacyId('Goals');
+  const now = new Date().toISOString();
+  const record = {
+    legacyId,
+    initiativeLegacyId: Number(initiative_id),
+    goalName: String(goal_name).trim(),
+    description: String(description || '').trim(),
+    targetMetric: String(target_metric).trim(),
+    targetValue: target_value,
+    currentValue: current_value || 0,
+    weight,
+    scoringMethod: scoring_method,
+    deadline: deadline || null,
+    createdAt: now,
+    updatedAt: now,
+    createdByUserLegacyId: access.userLegacyId != null ? access.userLegacyId : null,
+  };
+
+  await wixData.insert('Goals', record, { suppressAuth: true });
+
+  // Initial progress snapshot.
+  await recordProgressSnapshot(record);
+
+  await logAudit({
+    event: 'goal.created',
+    userEmail: access.email,
+    targetType: 'goal',
+    targetId: String(legacyId),
+    payload: {
+      initiative_id,
+      goal_name: record.goalName,
+      target_metric: record.targetMetric,
+      target_value,
+      scoring_method,
+      deadline: deadline || null,
+    },
+  });
+
+  return { success: true, goal: decorateGoal(record) };
+}
+
+// PUT /api/goals — update an existing goal with optimistic-concurrency check.
+export async function updateGoal(body) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('goals.manage')) throw new Error('Forbidden: goals.manage');
+
+  const { goal_id, expected_updated_at, ...rawUpdates } = body || {};
+  if (!goal_id) {
+    return { error: 'Missing required field: goal_id' };
+  }
+
+  const existing = await findByLegacyId('Goals', goal_id);
+  if (!existing) {
+    return { error: 'Goal not found' };
+  }
+
+  // Map incoming snake_case keys to camelCase allowed fields.
+  const keyMap = {
+    goal_name: 'goalName',
+    description: 'description',
+    target_metric: 'targetMetric',
+    target_value: 'targetValue',
+    current_value: 'currentValue',
+    weight: 'weight',
+    scoring_method: 'scoringMethod',
+    deadline: 'deadline',
+  };
+  const updates = {};
+  for (const [k, v] of Object.entries(rawUpdates)) {
+    if (keyMap[k]) updates[keyMap[k]] = v;
+    else if (ALLOWED_FIELDS.includes(k)) updates[k] = v;
+  }
+
+  const proposedPatch = {};
+  for (const field of ALLOWED_FIELDS) {
+    if (updates[field] !== undefined) proposedPatch[field] = updates[field];
+  }
+  if (Object.keys(proposedPatch).length === 0) {
+    return { error: 'No valid fields to update' };
+  }
+
+  const hasVersion = expected_updated_at != null && String(expected_updated_at).trim() !== '';
+  if (hasVersion && !sameUpdatedAt(expected_updated_at, existing.updatedAt)) {
+    const serverSnapshot = {};
+    for (const field of ALLOWED_FIELDS) serverSnapshot[field] = existing[field];
+    serverSnapshot.updatedAt = existing.updatedAt;
+
+    const conflictLegacyId = await nextLegacyId('GoalEditConflicts');
+    await wixData.insert('GoalEditConflicts', {
+      legacyId: conflictLegacyId,
+      goalLegacyId: Number(goal_id),
+      initiativeLegacyId: Number(existing.initiativeLegacyId),
+      status: 'pending',
+      resolution: null,
+      expectedUpdatedAt: String(expected_updated_at).trim(),
+      detectedServerUpdatedAt: String(existing.updatedAt == null ? '' : existing.updatedAt).trim(),
+      proposedPatch,
+      serverSnapshot,
+      submitterEmail: access.email,
+      resolvedByEmail: null,
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    }, { suppressAuth: true });
+
+    await logAudit({
+      event: 'goal.conflict_detected',
+      userEmail: access.email,
+      targetType: 'goal',
+      targetId: String(goal_id),
+      payload: {
+        conflict_id: conflictLegacyId,
+        initiative_id: existing.initiativeLegacyId,
+        expected_updated_at,
+        server_updated_at: existing.updatedAt,
+        proposed_fields: Object.keys(proposedPatch),
+      },
+    });
+
+    return {
+      error: 'This goal was modified by someone else. Your changes were not saved. An administrator has been notified to review the conflict.',
+      conflict: true,
+      conflict_id: conflictLegacyId,
+      goal: decorateGoal(existing),
+    };
+  }
+
+  const result = await performGoalUpdate(existing, proposedPatch, { userEmail: access.email });
+  if (result.error) {
+    return { error: result.error };
+  }
+
+  return { success: true, goal: decorateGoal(result.goal) };
+}
+
+// DELETE /api/goals — remove a goal.
+export async function deleteGoal(goalId) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('goals.manage')) throw new Error('Forbidden: goals.manage');
+
+  if (goalId == null) {
+    return { error: 'Missing required parameter: goalId' };
+  }
+
+  const existing = await findByLegacyId('Goals', goalId);
+  if (!existing) {
+    return { error: 'Goal not found' };
+  }
+
+  await wixData.remove('Goals', existing._id, { suppressAuth: true });
+
+  await logAudit({
+    event: 'goal.deleted',
+    userEmail: access.email,
+    targetType: 'goal',
+    targetId: String(goalId),
+    payload: {
+      goal_name: existing.goalName,
+      initiative_id: existing.initiativeLegacyId,
+      target_metric: existing.targetMetric,
+      target_value: existing.targetValue,
+    },
+  });
+
+  return { success: true, message: `Goal ${goalId} deleted` };
+}
+
+// GET /api/goals/history — progress timeline for an initiative's goals.
+export async function getGoalHistory(initiativeId) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('goals.manage')) throw new Error('Forbidden: goals.manage');
+
+  if (initiativeId == null) {
+    return { error: 'Missing required parameter: initiativeId' };
+  }
+
+  const initiativeRec = await findByLegacyId('Initiatives', initiativeId);
+  if (!initiativeRec) {
+    return { error: 'Initiative not found' };
+  }
+  const initiative = {
+    initiative_id: initiativeRec.legacyId,
+    initiative_name: initiativeRec.initiativeName,
+  };
+
+  // Pull all progress-history rows for this initiative, ordered by time.
+  const histRes = await wixData.query('GoalProgressHistory')
+    .eq('initiativeLegacyId', Number(initiativeId))
+    .ascending('recordedAt')
+    .limit(1000)
+    .find({ suppressAuth: true });
+
+  // Pull this initiative's goals to enrich with name/weight (no SQL joins in Wix).
+  const goalsRes = await wixData.query('Goals')
+    .eq('initiativeLegacyId', Number(initiativeId))
+    .limit(1000)
+    .find({ suppressAuth: true });
+  const goalMap = {};
+  for (const g of goalsRes.items) {
+    goalMap[Number(g.legacyId)] = g;
+  }
+
+  const dateMap = {};
+  for (const record of histRes.items) {
+    const recordedAt = String(record.recordedAt || '');
+    // Group by calendar day (handles both ISO "T" and space separators).
+    const date = recordedAt.split('T')[0].split(' ')[0];
+    const g = goalMap[Number(record.goalLegacyId)] || {};
+
+    if (!dateMap[date]) {
+      dateMap[date] = { date, recorded_at: record.recordedAt, goals: {} };
+    }
+
+    dateMap[date].goals[record.goalLegacyId] = {
+      goal_id: record.goalLegacyId,
+      goal_name: g.goalName != null ? g.goalName : null,
+      recorded_value: record.recordedValue,
+      target_value: record.targetValue,
+      score: record.score,
+      weight: g.weight != null ? g.weight : 0,
+    };
+  }
+
+  const timeline = Object.values(dateMap).map((entry) => {
+    const goals = Object.values(entry.goals);
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (const goal of goals) {
+      weightedSum += Number(goal.score) * Number(goal.weight);
+      totalWeight += Number(goal.weight);
+    }
+    const overallScore = totalWeight > 0
+      ? parseFloat((weightedSum / totalWeight).toFixed(2))
+      : 0;
+    return {
+      date: entry.date,
+      overallScore,
+      targetScore: 100,
+      goalBreakdown: goals,
+    };
+  });
+
+  return {
+    initiative,
+    timeline,
+    totalSnapshots: histRes.items.length,
+  };
+}

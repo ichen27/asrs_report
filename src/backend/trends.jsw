@@ -1,0 +1,143 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function mapTrend(row) {
+    if (!row) return null;
+    return {
+        _id: row._id,
+        legacyId: row.legacyId,
+        initiativeLegacyId: row.initiativeLegacyId,
+        trendId: row.trendKey,
+        trendKey: row.trendKey,
+        reportId: row.reportId,
+        attributes: row.attributes,
+        direction: row.direction,
+        magnitude: row.magnitude,
+        timePeriod: row.timePeriod,
+        enabledDisplay: !!row.enabledDisplay,
+        enabledCalc: !!row.enabledCalc,
+        description: row.description,
+    };
+}
+
+async function nextLegacyId() {
+    const r = await wixData.query('Trends')
+        .descending('legacyId')
+        .limit(1)
+        .find({ suppressAuth: true });
+    const max = r.items.length && typeof r.items[0].legacyId === 'number'
+        ? r.items[0].legacyId
+        : 0;
+    return max + 1;
+}
+
+async function findByLegacyId(legacyId) {
+    const r = await wixData.query('Trends')
+        .eq('legacyId', Number(legacyId))
+        .limit(1)
+        .find({ suppressAuth: true });
+    return r.items[0] || null;
+}
+
+// ---------------------------------------------------------------------------
+// READ — list trends for an initiative (display-enabled only)
+//   Ports GET /api/trends/[id]  (id = initiative legacyId), gated reporting.view
+//   in source; read-only here so no gate needed.
+// ---------------------------------------------------------------------------
+
+export async function listTrends(initiativeLegacyId) {
+    const r = await wixData.query('Trends')
+        .eq('initiativeLegacyId', Number(initiativeLegacyId))
+        .eq('enabledDisplay', true)
+        .limit(1000)
+        .find({ suppressAuth: true });
+    return { trends: r.items.map(mapTrend) };
+}
+
+// READ — list ALL trends for an initiative regardless of display flag
+export async function listAllTrends(initiativeLegacyId) {
+    const r = await wixData.query('Trends')
+        .eq('initiativeLegacyId', Number(initiativeLegacyId))
+        .limit(1000)
+        .find({ suppressAuth: true });
+    return { trends: r.items.map(mapTrend) };
+}
+
+// READ — single trend by its legacyId
+export async function getTrend(legacyId) {
+    const row = await findByLegacyId(legacyId);
+    if (!row) throw new Error('Trend not found');
+    return mapTrend(row);
+}
+
+// ---------------------------------------------------------------------------
+// WRITE operations (gated by reporting.view per the trends domain)
+// ---------------------------------------------------------------------------
+
+export async function createTrend(data) {
+    const access = await getCurrentAccess();
+    if (!access.permissions.includes('reporting.view')) {
+        throw new Error('Forbidden: reporting.view');
+    }
+
+    const legacyId = await nextLegacyId();
+    const record = {
+        legacyId,
+        initiativeLegacyId: data.initiativeLegacyId != null ? Number(data.initiativeLegacyId) : null,
+        trendKey: data.trendKey != null ? data.trendKey : data.trendId,
+        reportId: data.reportId != null ? Number(data.reportId) : null,
+        attributes: data.attributes != null ? data.attributes : null,
+        direction: data.direction != null ? data.direction : null,
+        magnitude: data.magnitude != null ? data.magnitude : null,
+        timePeriod: data.timePeriod != null ? data.timePeriod : null,
+        enabledDisplay: data.enabledDisplay != null ? !!data.enabledDisplay : true,
+        enabledCalc: data.enabledCalc != null ? !!data.enabledCalc : true,
+        description: data.description != null ? data.description : null,
+    };
+
+    const inserted = await wixData.insert('Trends', record, { suppressAuth: true });
+    return mapTrend(inserted);
+}
+
+export async function updateTrend(legacyId, patch) {
+    const access = await getCurrentAccess();
+    if (!access.permissions.includes('reporting.view')) {
+        throw new Error('Forbidden: reporting.view');
+    }
+
+    const row = await findByLegacyId(legacyId);
+    if (!row) throw new Error('Trend not found');
+
+    const updated = { ...row };
+    if ('initiativeLegacyId' in patch) updated.initiativeLegacyId = patch.initiativeLegacyId != null ? Number(patch.initiativeLegacyId) : null;
+    if ('trendKey' in patch) updated.trendKey = patch.trendKey;
+    if ('trendId' in patch) updated.trendKey = patch.trendId;
+    if ('reportId' in patch) updated.reportId = patch.reportId != null ? Number(patch.reportId) : null;
+    if ('attributes' in patch) updated.attributes = patch.attributes;
+    if ('direction' in patch) updated.direction = patch.direction;
+    if ('magnitude' in patch) updated.magnitude = patch.magnitude;
+    if ('timePeriod' in patch) updated.timePeriod = patch.timePeriod;
+    if ('enabledDisplay' in patch) updated.enabledDisplay = !!patch.enabledDisplay;
+    if ('enabledCalc' in patch) updated.enabledCalc = !!patch.enabledCalc;
+    if ('description' in patch) updated.description = patch.description;
+
+    const result = await wixData.update('Trends', updated, { suppressAuth: true });
+    return mapTrend(result);
+}
+
+export async function deleteTrend(legacyId) {
+    const access = await getCurrentAccess();
+    if (!access.permissions.includes('reporting.view')) {
+        throw new Error('Forbidden: reporting.view');
+    }
+
+    const row = await findByLegacyId(legacyId);
+    if (!row) throw new Error('Trend not found');
+
+    await wixData.remove('Trends', row._id, { suppressAuth: true });
+    return { success: true, legacyId: Number(legacyId) };
+}

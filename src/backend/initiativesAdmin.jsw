@@ -1,0 +1,543 @@
+import wixData from 'wix-data';
+import { getCurrentAccess, logAudit } from 'backend/asrs.jsw';
+
+// ---------- helpers ----------
+
+async function nextLegacyId(collection) {
+  const r = await wixData.query(collection)
+    .descending('legacyId')
+    .limit(1)
+    .find({ suppressAuth: true });
+  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
+  return max + 1;
+}
+
+async function getInitiativeByLegacyId(initiativeLegacyId) {
+  const r = await wixData.query('Initiatives')
+    .eq('legacyId', Number(initiativeLegacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+async function getCategoryNameForInitiative(initiativeLegacyId) {
+  // InitiativeCategories -> Categories (no joins in Wix Data)
+  const ic = await wixData.query('InitiativeCategories')
+    .eq('initiativeLegacyId', Number(initiativeLegacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  if (!ic.items.length) return null;
+  const catLegacyId = ic.items[0].categoryLegacyId;
+  if (catLegacyId === null || catLegacyId === undefined) return null;
+  const cat = await wixData.query('Categories')
+    .eq('legacyId', Number(catLegacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  return cat.items.length ? (cat.items[0].categoryName || null) : null;
+}
+
+async function countSubmissions(initiativeLegacyId) {
+  return wixData.query('Submissions')
+    .eq('initiativeLegacyId', Number(initiativeLegacyId))
+    .count({ suppressAuth: true });
+}
+
+async function getSubmissionsForInitiative(initiativeLegacyId) {
+  const r = await wixData.query('Submissions')
+    .eq('initiativeLegacyId', Number(initiativeLegacyId))
+    .limit(1000)
+    .descending('submittedAt')
+    .find({ suppressAuth: true });
+  return r.items;
+}
+
+async function computeParticipantCount(initiativeLegacyId) {
+  const subs = await getSubmissionsForInitiative(initiativeLegacyId);
+  const ids = new Set();
+  for (const s of subs) {
+    if (s.submittedByUserLegacyId !== null && s.submittedByUserLegacyId !== undefined) {
+      ids.add(Number(s.submittedByUserLegacyId));
+    }
+  }
+  return ids.size;
+}
+
+async function computeAvgScore(initiativeLegacyId) {
+  // AVG over Goals: (currentValue / targetValue) * 100 when targetValue > 0 else 0
+  const r = await wixData.query('Goals')
+    .eq('initiativeLegacyId', Number(initiativeLegacyId))
+    .limit(1000)
+    .find({ suppressAuth: true });
+  if (!r.items.length) return 0;
+  let sum = 0;
+  for (const g of r.items) {
+    const tv = Number(g.targetValue || 0);
+    const cv = Number(g.currentValue || 0);
+    sum += tv > 0 ? (cv / tv) * 100 : 0;
+  }
+  return Math.round((sum / r.items.length) * 10) / 10;
+}
+
+async function getUserByLegacyId(userLegacyId) {
+  if (userLegacyId === null || userLegacyId === undefined) return null;
+  const r = await wixData.query('UserProfiles')
+    .eq('legacyId', Number(userLegacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+function safeArray(v, fallback) {
+  return Array.isArray(v) ? v : (Array.isArray(fallback) ? fallback : []);
+}
+
+function safeObject(v, fallback) {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : (fallback && typeof fallback === 'object' ? fallback : {});
+}
+
+async function toInitiativeDto(row) {
+  if (!row) return null;
+  const settings = safeObject(row.settings, {});
+  const categoryName = await getCategoryNameForInitiative(row.legacyId);
+  const submissionCount = await countSubmissions(row.legacyId);
+  const participantCount = await computeParticipantCount(row.legacyId);
+  const avgScore = await computeAvgScore(row.legacyId);
+  return {
+    id: Number(row.legacyId),
+    name: row.initiativeName || '',
+    description: row.description || '',
+    attributes: safeArray(row.attributes, []),
+    questions: safeArray(row.questions, []),
+    settings,
+    status: settings.status || 'Active',
+    category: categoryName || settings.category || null,
+    participant_count: participantCount,
+    submission_count: submissionCount,
+    avg_score: avgScore,
+    created_at: row.createdAt || null,
+    updated_at: row.updatedAt || null,
+  };
+}
+
+// ---------- list / get ----------
+
+// GET /api/initiatives  (read-only, no permission gate)
+export async function listInitiatives() {
+  const r = await wixData.query('Initiatives')
+    .limit(1000)
+    .find({ suppressAuth: true });
+  const initiatives = [];
+  for (const row of r.items) {
+    initiatives.push(await toInitiativeDto(row));
+  }
+  return { initiatives };
+}
+
+// GET /api/initiatives/[id]  (read-only)
+export async function getInitiative(id) {
+  const row = await getInitiativeByLegacyId(id);
+  if (!row) {
+    const err = new Error('Initiative not found');
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+  return { initiative: await toInitiativeDto(row) };
+}
+
+// ---------- create / update / delete ----------
+
+// POST /api/initiatives
+export async function createInitiative(body = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) {
+    throw new Error('Forbidden: initiatives.manage');
+  }
+
+  const input = {
+    name: String(body.name || '').trim(),
+    description: String(body.description || '').trim(),
+    attributes: safeArray(body.attributes, []),
+    questions: safeArray(body.questions, []),
+    settings: safeObject(body.settings, {}),
+  };
+
+  if (!input.name) {
+    const err = new Error('Missing required field: name');
+    err.code = 'BAD_REQUEST';
+    throw err;
+  }
+
+  // emulate UNIQUE(initiative_name)
+  const dup = await wixData.query('Initiatives')
+    .eq('initiativeName', input.name)
+    .limit(1)
+    .find({ suppressAuth: true });
+  if (dup.items.length) {
+    const err = new Error('Initiative with the same name already exists');
+    err.code = 'CONFLICT';
+    throw err;
+  }
+
+  const now = new Date().toISOString();
+  const legacyId = await nextLegacyId('Initiatives');
+  const inserted = await wixData.insert('Initiatives', {
+    legacyId,
+    initiativeName: input.name,
+    description: input.description,
+    attributes: input.attributes,
+    questions: input.questions,
+    settings: input.settings,
+    createdAt: now,
+    updatedAt: now,
+  }, { suppressAuth: true });
+
+  await logAudit({
+    event: 'initiative.created',
+    userEmail: access.email,
+    targetType: 'initiative',
+    targetId: String(legacyId),
+    payload: { name: input.name, description: input.description },
+  });
+
+  return { success: true, initiative: await toInitiativeDto(inserted) };
+}
+
+// PUT /api/initiatives/[id]
+export async function updateInitiative(id, body = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) {
+    throw new Error('Forbidden: initiatives.manage');
+  }
+
+  const existing = await getInitiativeByLegacyId(id);
+  if (!existing) {
+    const err = new Error('Initiative not found');
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  const name = String(body.name || '').trim();
+  const description = String(body.description || '').trim();
+  const attributes = Array.isArray(body.attributes) ? body.attributes : safeArray(existing.attributes, []);
+  const questions = Array.isArray(body.questions) ? body.questions : safeArray(existing.questions, []);
+  const settings = (body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings))
+    ? body.settings
+    : safeObject(existing.settings, {});
+
+  if (!name) {
+    const err = new Error('Missing required field: name');
+    err.code = 'BAD_REQUEST';
+    throw err;
+  }
+
+  // emulate UNIQUE(initiative_name) against other initiatives
+  const dup = await wixData.query('Initiatives')
+    .eq('initiativeName', name)
+    .ne('legacyId', Number(existing.legacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  if (dup.items.length) {
+    const err = new Error('Initiative with the same name already exists');
+    err.code = 'CONFLICT';
+    throw err;
+  }
+
+  const now = new Date().toISOString();
+  const updated = await wixData.update('Initiatives', {
+    _id: existing._id,
+    legacyId: existing.legacyId,
+    initiativeName: name,
+    description,
+    attributes,
+    questions,
+    settings,
+    createdAt: existing.createdAt,
+    updatedAt: now,
+  }, { suppressAuth: true });
+
+  await logAudit({
+    event: 'initiative.updated',
+    userEmail: access.email,
+    targetType: 'initiative',
+    targetId: String(existing.legacyId),
+    payload: { name, description },
+  });
+
+  return { success: true, initiative: await toInitiativeDto(updated) };
+}
+
+// DELETE /api/initiatives/[id]
+export async function deleteInitiative(id) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) {
+    throw new Error('Forbidden: initiatives.manage');
+  }
+
+  const existing = await getInitiativeByLegacyId(id);
+  if (!existing) {
+    const err = new Error('Initiative not found');
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  await wixData.remove('Initiatives', existing._id, { suppressAuth: true });
+
+  await logAudit({
+    event: 'initiative.deleted',
+    userEmail: access.email,
+    targetType: 'initiative',
+    targetId: String(existing.legacyId),
+    payload: { name: existing.initiativeName },
+  });
+
+  return { success: true };
+}
+
+// ---------- members ----------
+
+// GET /api/initiatives/[id]/members
+// NOTE: the original endpoint gated this read on initiatives.manage; preserved here.
+export async function getInitiativeMembers(id) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) {
+    throw new Error('Forbidden: initiatives.manage');
+  }
+
+  const initiativeLegacyId = Number(id);
+
+  // explicit members
+  const imRes = await wixData.query('InitiativeMembers')
+    .eq('initiativeLegacyId', initiativeLegacyId)
+    .limit(1000)
+    .descending('joinedAt')
+    .find({ suppressAuth: true });
+
+  const members = [];
+  for (const im of imRes.items) {
+    const u = await getUserByLegacyId(im.userLegacyId);
+    members.push({
+      member_id: im.legacyId,
+      role: im.role,
+      joined_at: im.joinedAt || null,
+      user_id: u ? Number(u.legacyId) : (im.userLegacyId != null ? Number(im.userLegacyId) : null),
+      first_name: u ? (u.firstName || null) : null,
+      last_name: u ? (u.lastName || null) : null,
+      email: u ? (u.email || null) : null,
+      phone_number: u ? (u.phone || null) : null,
+      user_type: u ? (u.role || null) : null,
+    });
+  }
+
+  // submissions for this initiative
+  const submissions = await getSubmissionsForInitiative(initiativeLegacyId);
+
+  // participants = distinct linked submitters, aggregated
+  const participantMap = {}; // userLegacyId -> { user, first_submission, submission_count }
+  let anonymousSubmissions = 0;
+  for (const s of submissions) {
+    const uid = s.submittedByUserLegacyId;
+    if (uid === null || uid === undefined) {
+      anonymousSubmissions += 1;
+      continue;
+    }
+    const key = String(uid);
+    if (!participantMap[key]) {
+      participantMap[key] = { userLegacyId: Number(uid), first_submission: s.submittedAt || null, submission_count: 0 };
+    }
+    participantMap[key].submission_count += 1;
+    if (s.submittedAt && (!participantMap[key].first_submission || s.submittedAt < participantMap[key].first_submission)) {
+      participantMap[key].first_submission = s.submittedAt;
+    }
+  }
+
+  const participants = [];
+  for (const key of Object.keys(participantMap)) {
+    const p = participantMap[key];
+    const u = await getUserByLegacyId(p.userLegacyId);
+    participants.push({
+      user_id: p.userLegacyId,
+      first_name: u ? (u.firstName || null) : null,
+      last_name: u ? (u.lastName || null) : null,
+      email: u ? (u.email || null) : null,
+      phone_number: u ? (u.phone || null) : null,
+      user_type: u ? (u.role || null) : null,
+      first_submission: p.first_submission,
+      submission_count: p.submission_count,
+    });
+  }
+  // ORDER BY MIN(submitted_at) DESC
+  participants.sort((a, b) => String(b.first_submission || '').localeCompare(String(a.first_submission || '')));
+
+  // submission values, grouped by submission
+  const submissionLegacyIds = submissions.map(s => Number(s.legacyId));
+  let submissionValues = [];
+  if (submissionLegacyIds.length > 0) {
+    const svRes = await wixData.query('SubmissionValues')
+      .hasSome('submissionLegacyId', submissionLegacyIds)
+      .limit(1000)
+      .ascending('fieldLegacyId')
+      .find({ suppressAuth: true });
+    submissionValues = svRes.items;
+  }
+
+  // field labels for the referenced fields
+  const fieldLegacyIds = [...new Set(submissionValues.map(v => Number(v.fieldLegacyId)).filter(v => !Number.isNaN(v)))];
+  const fieldLabelById = {};
+  if (fieldLegacyIds.length > 0) {
+    const fRes = await wixData.query('Fields')
+      .hasSome('legacyId', fieldLegacyIds)
+      .limit(1000)
+      .find({ suppressAuth: true });
+    for (const f of fRes.items) {
+      fieldLabelById[String(f.legacyId)] = f.fieldLabel || null;
+    }
+  }
+
+  function displayValue(v) {
+    if (v.valueText !== null && v.valueText !== undefined && v.valueText !== '') return v.valueText;
+    if (v.valueNumber !== null && v.valueNumber !== undefined) return String(v.valueNumber);
+    if (v.valueDate !== null && v.valueDate !== undefined && v.valueDate !== '') return v.valueDate;
+    if (v.valueBool !== null && v.valueBool !== undefined) return v.valueBool ? 'Yes' : 'No';
+    if (v.valueJson !== null && v.valueJson !== undefined) {
+      return typeof v.valueJson === 'string' ? v.valueJson : JSON.stringify(v.valueJson);
+    }
+    return null;
+  }
+
+  const valuesBySubmission = {};
+  for (const v of submissionValues) {
+    const key = String(v.submissionLegacyId);
+    if (!valuesBySubmission[key]) valuesBySubmission[key] = [];
+    valuesBySubmission[key].push({
+      field_label: fieldLabelById[String(v.fieldLegacyId)] || null,
+      value: displayValue(v),
+    });
+  }
+
+  const submissionsWithValues = [];
+  for (const s of submissions) {
+    const u = await getUserByLegacyId(s.submittedByUserLegacyId);
+    submissionsWithValues.push({
+      submission_id: Number(s.legacyId),
+      submitted_at: s.submittedAt || null,
+      submitted_by_user_id: s.submittedByUserLegacyId != null ? Number(s.submittedByUserLegacyId) : null,
+      first_name: u ? (u.firstName || null) : null,
+      last_name: u ? (u.lastName || null) : null,
+      email: u ? (u.email || null) : null,
+      values: valuesBySubmission[String(s.legacyId)] || [],
+    });
+  }
+
+  return {
+    success: true,
+    members,
+    participants,
+    submissions: submissionsWithValues,
+    totalMembers: members.length,
+    totalParticipants: participants.length,
+    totalSubmissions: submissions.length,
+    anonymousSubmissions,
+  };
+}
+
+// POST /api/initiatives/[id]/members
+export async function addInitiativeMember(id, body = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) {
+    throw new Error('Forbidden: initiatives.manage');
+  }
+
+  const initiativeLegacyId = Number(id);
+  const { email, role } = body;
+
+  if (!email || typeof email !== 'string') {
+    const err = new Error('Email is required');
+    err.code = 'BAD_REQUEST';
+    throw err;
+  }
+
+  // find user by email (case-insensitive on stored value via trimmed/lowercased lookup)
+  const normalized = email.trim().toLowerCase();
+  let userRes = await wixData.query('UserProfiles')
+    .eq('email', normalized)
+    .limit(1)
+    .find({ suppressAuth: true });
+  if (!userRes.items.length) {
+    // fallback: contains match to tolerate non-lowercased stored emails
+    userRes = await wixData.query('UserProfiles')
+      .contains('email', normalized)
+      .limit(1)
+      .find({ suppressAuth: true });
+  }
+  const user = userRes.items[0];
+  if (!user) {
+    const err = new Error(`No user found with email "${email}"`);
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  // already a member?
+  const existing = await wixData.query('InitiativeMembers')
+    .eq('initiativeLegacyId', initiativeLegacyId)
+    .eq('userLegacyId', Number(user.legacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  if (existing.items.length) {
+    const err = new Error('User is already a member of this initiative');
+    err.code = 'CONFLICT';
+    throw err;
+  }
+
+  const memberRole = role || 'participant';
+  const legacyId = await nextLegacyId('InitiativeMembers');
+  const inserted = await wixData.insert('InitiativeMembers', {
+    legacyId,
+    initiativeLegacyId,
+    userLegacyId: Number(user.legacyId),
+    role: memberRole,
+    joinedAt: new Date().toISOString(),
+  }, { suppressAuth: true });
+
+  return {
+    success: true,
+    member: {
+      member_id: inserted.legacyId,
+      user_id: Number(user.legacyId),
+      first_name: user.firstName || null,
+      last_name: user.lastName || null,
+      email: user.email || null,
+      role: memberRole,
+    },
+  };
+}
+
+// DELETE /api/initiatives/[id]/members?memberId=...
+export async function removeInitiativeMember(id, memberId) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) {
+    throw new Error('Forbidden: initiatives.manage');
+  }
+
+  const initiativeLegacyId = Number(id);
+
+  if (memberId === null || memberId === undefined || memberId === '') {
+    const err = new Error('memberId is required');
+    err.code = 'BAD_REQUEST';
+    throw err;
+  }
+
+  const r = await wixData.query('InitiativeMembers')
+    .eq('legacyId', Number(memberId))
+    .eq('initiativeLegacyId', initiativeLegacyId)
+    .limit(1)
+    .find({ suppressAuth: true });
+
+  if (!r.items.length) {
+    const err = new Error('Member not found');
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  await wixData.remove('InitiativeMembers', r.items[0]._id, { suppressAuth: true });
+  return { success: true };
+}

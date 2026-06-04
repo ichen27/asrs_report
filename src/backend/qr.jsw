@@ -1,0 +1,519 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// QR CODES + NOTIFICATIONS — Wix Velo classic backend web module
+// Ported from TM17_ASRS Next.js routes:
+//   /api/qr-codes (GET list)        /api/qr-codes/scan (POST + GET stats)
+//   /api/qr-codes/generate (POST)   /api/qr-codes/download (GET image)
+//   /api/notifications (GET)
+// Collections: QrCodes, QrScans (+ Forms, LegacySurveys, Reports, Initiatives,
+// SurveyDistributions for notifications).
+// ═══════════════════════════════════════════════════════════════════════════
+
+const OPTS = { suppressAuth: true };
+
+// ── helpers ────────────────────────────────────────────────────────────────
+function isExpired(expiresAt) {
+  if (!expiresAt) return false;
+  return new Date(expiresAt) < new Date();
+}
+
+async function nextLegacyId(collection) {
+  const r = await wixData.query(collection)
+    .descending('legacyId').limit(1).find(OPTS);
+  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
+  return max + 1;
+}
+
+function generateQRCodeKey() {
+  // 12 hex chars, prefixed — mirrors crypto.randomBytes(6).toString('hex')
+  let hex = '';
+  for (let i = 0; i < 12; i++) {
+    hex += Math.floor(Math.random() * 16).toString(16);
+  }
+  return `qr_${hex}`;
+}
+
+function buildTargetUrl(qrType, targetId, qrCodeKey, baseUrl) {
+  let path = '';
+  if (qrType === 'survey' || qrType === 'survey_template') path = '/survey';
+  else if (qrType === 'report') path = '/reporting';
+
+  const url = new URL(path, baseUrl);
+  url.searchParams.set('qr', qrCodeKey);
+  if (targetId) {
+    if (qrType === 'survey_template') url.searchParams.set('template', String(targetId));
+    else url.searchParams.set('id', String(targetId));
+  }
+  return url.toString();
+}
+
+// External QR image service (replaces Node `qrcode` lib which is unavailable in Velo).
+function buildQrImageUrl(data, { format = 'png', size = 400 } = {}) {
+  const fmt = format === 'svg' ? 'svg' : 'png';
+  return `https://api.qrserver.com/v1/create-qr-code/` +
+    `?size=${size}x${size}&ecc=H&margin=2&format=${fmt}` +
+    `&data=${encodeURIComponent(data)}`;
+}
+
+async function getQrByKey(qrCodeKey) {
+  const r = await wixData.query('QrCodes').eq('qrCodeKey', qrCodeKey).limit(1).find(OPTS);
+  return r.items[0] || null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// LIST QR CODES  (GET /api/qr-codes)
+// scope: 'all' | 'survey' | 'report'. Returns each code with aggregated stats.
+// Read-only — but original required 'surveys.distribute'; keep that gate.
+// ─────────────────────────────────────────────────────────────────────────
+export async function listQrCodes(scope = 'all') {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('surveys.distribute')) {
+    throw new Error('Forbidden: surveys.distribute');
+  }
+
+  let q = wixData.query('QrCodes');
+  if (scope === 'survey') q = q.hasSome('qrType', ['survey', 'survey_template']);
+  else if (scope === 'report') q = q.eq('qrType', 'report');
+
+  const codesRes = await q.limit(1000).find(OPTS);
+  const codes = codesRes.items;
+
+  // Pre-load survey_template form titles by legacyId
+  const formsRes = await wixData.query('Forms').limit(1000).find(OPTS);
+  const formByLegacyId = {};
+  formsRes.items.forEach((f) => { formByLegacyId[String(f.legacyId)] = f.formName; });
+
+  const qrCodes = [];
+  for (const row of codes) {
+    const scansRes = await wixData.query('QrScans')
+      .eq('qrCodeLegacyId', row.legacyId).limit(1000).find(OPTS);
+    const scans = scansRes.items;
+
+    const totalScans = scans.length;
+    const uniqueIPs = new Set(scans.map((s) => s.ipAddress)).size;
+    const conversions = scans.filter((s) => s.convertedToSubmission === true).length;
+    const lastScannedAt = scans.reduce((acc, s) => {
+      if (!s.scannedAt) return acc;
+      return (!acc || new Date(s.scannedAt) > new Date(acc)) ? s.scannedAt : acc;
+    }, null);
+
+    const templateTitle = (row.qrType === 'survey_template' && row.targetId != null)
+      ? (formByLegacyId[String(row.targetId)] || null)
+      : null;
+
+    qrCodes.push({
+      qrCodeId: Number(row.legacyId),
+      qrCodeKey: row.qrCodeKey,
+      qrType: row.qrType,
+      targetId: row.targetId,
+      targetUrl: row.targetUrl,
+      description: row.description,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      isActive: row.isActive === true,
+      isExpired: isExpired(row.expiresAt),
+      templateTitle,
+      stats: {
+        totalScans,
+        uniqueIPs,
+        conversions,
+        conversionRate: totalScans > 0
+          ? Number(((conversions / totalScans) * 100).toFixed(2)) : 0,
+        lastScannedAt: lastScannedAt || null,
+      },
+    });
+  }
+
+  // newest first by createdAt
+  qrCodes.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  return { qrCodes };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// GENERATE QR CODE  (POST /api/qr-codes/generate)
+// ─────────────────────────────────────────────────────────────────────────
+export async function generateQrCode({ qrType, targetId, description, expiresAt, baseUrl } = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('surveys.distribute')) {
+    throw new Error('Forbidden: surveys.distribute');
+  }
+
+  if (!qrType) throw new Error('Missing required field: qrType');
+  const validQrTypes = ['survey', 'report', 'survey_template'];
+  if (!validQrTypes.includes(qrType)) {
+    throw new Error(`Invalid qrType: must be one of ${validQrTypes.join(', ')}`);
+  }
+
+  const qrCodeKey = generateQRCodeKey();
+  const resolvedBase = baseUrl || 'https://example.com';
+  const targetUrl = buildTargetUrl(qrType, targetId, qrCodeKey, resolvedBase);
+
+  const legacyId = await nextLegacyId('QrCodes');
+  const createdAt = new Date().toISOString();
+
+  const inserted = await wixData.insert('QrCodes', {
+    legacyId,
+    qrCodeKey,
+    qrType,
+    targetId: targetId != null ? targetId : null,
+    targetUrl,
+    createdByUserLegacyId: access.userLegacyId != null ? access.userLegacyId : null,
+    expiresAt: expiresAt || null,
+    isActive: true,
+    description: description || null,
+    createdAt,
+  }, OPTS);
+
+  return {
+    success: true,
+    qrCode: {
+      qrCodeId: Number(inserted.legacyId),
+      qrCodeKey,
+      targetUrl,
+      qrType,
+      targetId,
+      // dataUrl replaced with hosted image URL (Node qrcode lib unavailable in Velo)
+      dataUrl: buildQrImageUrl(targetUrl, { format: 'png', size: 400 }),
+      description,
+      expiresAt,
+      createdAt,
+    },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// RECORD SCAN  (POST /api/qr-codes/scan)
+// Mutating — HARD CONSTRAINT requires a getCurrentAccess gate on all writes.
+// Gated on 'surveys.take' (the scan/take-survey permission). Still records a
+// scan even if the QR code is inactive/expired, matching the original behavior.
+// ─────────────────────────────────────────────────────────────────────────
+export async function recordQrScan({ qrCodeKey, convertedToSubmission,
+  ipAddress, userAgent, referrer } = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('surveys.take')) {
+    throw new Error('Forbidden: surveys.take');
+  }
+  if (!qrCodeKey) throw new Error('Missing required field: qrCodeKey');
+
+  const qrCode = await getQrByKey(qrCodeKey);
+  if (!qrCode) {
+    return { success: false, error: 'QR code not found',
+      details: `No QR code exists with key: ${qrCodeKey}` };
+  }
+
+  const isActive = qrCode.isActive === true;
+  const expired = isExpired(qrCode.expiresAt);
+  const scannedAt = new Date().toISOString();
+
+  const legacyId = await nextLegacyId('QrScans');
+  await wixData.insert('QrScans', {
+    legacyId,
+    qrCodeLegacyId: qrCode.legacyId,
+    ipAddress: ipAddress || 'unknown',
+    userAgent: userAgent || 'unknown',
+    referrer: referrer || null,
+    convertedToSubmission: convertedToSubmission === true,
+    scannedAt,
+  }, OPTS);
+
+  return {
+    success: true,
+    scan: { scanId: Number(legacyId), qrCodeId: qrCode.legacyId, scannedAt },
+    qrCode: {
+      qrCodeKey: qrCode.qrCodeKey,
+      targetUrl: qrCode.targetUrl,
+      qrType: qrCode.qrType,
+      targetId: qrCode.targetId,
+      isActive,
+      isExpired: expired,
+    },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// SCAN STATS  (GET /api/qr-codes/scan?qrCodeKey=xxx)
+// ─────────────────────────────────────────────────────────────────────────
+export async function getQrScanStats(qrCodeKey) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('surveys.distribute')) {
+    throw new Error('Forbidden: surveys.distribute');
+  }
+  if (!qrCodeKey) throw new Error('Missing required parameter: qrCodeKey');
+
+  const qrCode = await getQrByKey(qrCodeKey);
+  if (!qrCode) return { success: false, error: 'QR code not found' };
+
+  const scansRes = await wixData.query('QrScans')
+    .eq('qrCodeLegacyId', qrCode.legacyId).limit(1000).find(OPTS);
+  const scans = scansRes.items;
+
+  const totalScans = scans.length;
+  const uniqueIPs = new Set(scans.map((s) => s.ipAddress)).size;
+  const conversions = scans.filter((s) => s.convertedToSubmission === true).length;
+  const conversionRate = totalScans > 0
+    ? parseFloat(((conversions / totalScans) * 100).toFixed(2)) : 0;
+
+  let lastScannedAt = null;
+  scans.forEach((s) => {
+    if (s.scannedAt && (!lastScannedAt || new Date(s.scannedAt) > new Date(lastScannedAt))) {
+      lastScannedAt = s.scannedAt;
+    }
+  });
+
+  // scans grouped by date (last 30 days)
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const byDate = {};
+  scans.forEach((s) => {
+    if (!s.scannedAt) return;
+    const d = new Date(s.scannedAt);
+    if (d < cutoff) return;
+    const key = s.scannedAt.slice(0, 10);
+    byDate[key] = (byDate[key] || 0) + 1;
+  });
+  const scansByDate = Object.keys(byDate)
+    .map((date) => ({ date, count: byDate[date] }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+
+  return {
+    success: true,
+    qrCode: {
+      qrCodeId: qrCode.legacyId,
+      qrCodeKey: qrCode.qrCodeKey,
+      qrType: qrCode.qrType,
+      targetId: qrCode.targetId,
+      targetUrl: qrCode.targetUrl,
+      description: qrCode.description,
+      createdAt: qrCode.createdAt,
+      isActive: qrCode.isActive === true,
+      expiresAt: qrCode.expiresAt,
+    },
+    stats: { totalScans, uniqueIPs, conversions, conversionRate, lastScannedAt, scansByDate },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// DOWNLOAD QR IMAGE  (GET /api/qr-codes/download)
+// Velo can't stream binary file responses from a web module, so this returns
+// a hosted image URL + suggested filename the frontend can fetch/download.
+// ─────────────────────────────────────────────────────────────────────────
+export async function getQrDownload({ qrCodeKey, format = 'png', size = 400 } = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('surveys.distribute')) {
+    throw new Error('Forbidden: surveys.distribute');
+  }
+  if (!qrCodeKey) throw new Error('Missing required parameter: qrCodeKey');
+  if (!['png', 'svg'].includes(format)) {
+    throw new Error('Invalid format parameter: must be "png" or "svg"');
+  }
+  const px = parseInt(size, 10);
+  if (Number.isNaN(px) || px < 100 || px > 2000) {
+    throw new Error('Invalid size parameter: must be between 100 and 2000 pixels');
+  }
+
+  const qrCode = await getQrByKey(qrCodeKey);
+  if (!qrCode) {
+    return { success: false, error: 'QR code not found',
+      details: `No QR code exists with key: ${qrCodeKey}` };
+  }
+
+  const timestamp = new Date().toISOString().split('T')[0].replace(/-/g, '');
+  const sanitizedDesc = qrCode.description
+    ? qrCode.description.toLowerCase().replace(/[^a-z0-9]/g, '_').substring(0, 30)
+    : qrCode.qrType;
+  const filename = `qrcode_${sanitizedDesc}_${qrCodeKey}_${timestamp}.${format}`;
+
+  return {
+    success: true,
+    filename,
+    contentType: format === 'svg' ? 'image/svg+xml' : 'image/png',
+    imageUrl: buildQrImageUrl(qrCode.targetUrl, { format, size: px }),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// UPDATE QR CODE  (activate/deactivate, edit description/expiry)
+// ─────────────────────────────────────────────────────────────────────────
+export async function updateQrCode(legacyId, patch = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('surveys.distribute')) {
+    throw new Error('Forbidden: surveys.distribute');
+  }
+
+  const r = await wixData.query('QrCodes').eq('legacyId', Number(legacyId)).limit(1).find(OPTS);
+  const existing = r.items[0];
+  if (!existing) return { success: false, error: 'QR code not found' };
+
+  const allowed = ['isActive', 'description', 'expiresAt', 'targetUrl', 'qrType', 'targetId'];
+  const updated = { ...existing };
+  allowed.forEach((k) => { if (k in patch) updated[k] = patch[k]; });
+
+  await wixData.update('QrCodes', updated, OPTS);
+  return { success: true, qrCode: updated };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// DELETE QR CODE (+ its scans)
+// ─────────────────────────────────────────────────────────────────────────
+export async function deleteQrCode(legacyId) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('surveys.distribute')) {
+    throw new Error('Forbidden: surveys.distribute');
+  }
+
+  const r = await wixData.query('QrCodes').eq('legacyId', Number(legacyId)).limit(1).find(OPTS);
+  const existing = r.items[0];
+  if (!existing) return { success: false, error: 'QR code not found' };
+
+  const scansRes = await wixData.query('QrScans')
+    .eq('qrCodeLegacyId', existing.legacyId).limit(1000).find(OPTS);
+  for (const s of scansRes.items) {
+    await wixData.remove('QrScans', s._id, OPTS);
+  }
+  await wixData.remove('QrCodes', existing._id, OPTS);
+  return { success: true };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// NOTIFICATIONS  (GET /api/notifications)
+// Ported from src/lib/notifications.js buildNotificationsFeed()
+// ═══════════════════════════════════════════════════════════════════════════
+function notificationSort(left, right) {
+  if (!left.timestamp && !right.timestamp) return 0;
+  if (!left.timestamp) return 1;
+  if (!right.timestamp) return -1;
+  return new Date(right.timestamp) - new Date(left.timestamp);
+}
+
+export function buildNotificationsFeed({
+  userType,
+  surveySubmissions = [],
+  reports = [],
+  initiatives = [],
+  activeSurveys = [],
+} = {}) {
+  if (userType === 'public') {
+    return [
+      ...activeSurveys.map((survey) => ({
+        id: `survey-distribution-${survey.distributionId}`,
+        type: 'survey',
+        title: 'New Survey Available',
+        description: survey.initiativeName
+          ? `${survey.title} — ${survey.initiativeName}`
+          : survey.title,
+        timestamp: survey.createdAt,
+      })),
+      ...reports
+        .filter((r) => String(r.status || '').toLowerCase() === 'published')
+        .map((r) => ({
+          id: `report-${r.id}`,
+          type: 'report',
+          title: 'Published Report',
+          description: r.name || 'Untitled report',
+          timestamp: r.createdAt,
+        })),
+    ].sort(notificationSort);
+  }
+
+  return [
+    ...surveySubmissions.map((s) => ({
+      id: `survey-${s.id}`,
+      type: 'survey',
+      title: 'New Survey Submission',
+      description: `${s.name || s.email} submitted a survey`,
+      timestamp: s.submittedAt,
+    })),
+    ...reports.map((r) => ({
+      id: `report-${r.id}`,
+      type: 'report',
+      title: 'Report Created',
+      description: `${r.name || 'Untitled report'} — ${r.status}`,
+      timestamp: r.createdAt,
+    })),
+    ...initiatives.map((i) => ({
+      id: `initiative-${i.initiativeId}`,
+      type: 'initiative',
+      title: 'Initiative Created',
+      description: i.initiativeName,
+      timestamp: null,
+    })),
+  ].sort(notificationSort);
+}
+
+function toLocalYyyyMmDd(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+// GET /api/notifications — assembles the feed for the current member.
+export async function getNotifications() {
+  const access = await getCurrentAccess();
+  const userType = access.userType || (access.userLegacyId ? 'staff' : 'public');
+
+  // survey submissions (LegacySurveys) — newest 20
+  const surveysRes = await wixData.query('LegacySurveys')
+    .descending('submittedAt').limit(20).find(OPTS);
+  const surveySubmissions = surveysRes.items.map((s) => ({
+    id: s.legacyId, name: s.name, email: s.email, submittedAt: s.submittedAt,
+  }));
+
+  // reports — newest 20
+  const reportsRes = await wixData.query('Reports')
+    .descending('createdAt').limit(20).find(OPTS);
+  const reports = reportsRes.items.map((r) => ({
+    id: r.legacyId, name: r.name, status: r.status, createdAt: r.createdAt,
+  }));
+
+  // initiatives — newest 20 by legacyId
+  const initRes = await wixData.query('Initiatives')
+    .descending('legacyId').limit(20).find(OPTS);
+  const initiatives = initRes.items.map((i) => ({
+    initiativeId: i.legacyId, initiativeName: i.initiativeName,
+  }));
+
+  // active survey distributions (joined to initiative via form)
+  const today = toLocalYyyyMmDd(new Date());
+  const distRes = await wixData.query('SurveyDistributions')
+    .descending('createdAt').limit(20).find(OPTS);
+
+  // resolve initiative name: SurveyDistributions.surveyTemplateId -> Forms.legacyId
+  //   -> Forms.initiativeLegacyId -> Initiatives.initiativeName
+  const formsRes = await wixData.query('Forms').limit(1000).find(OPTS);
+  const formByLegacyId = {};
+  formsRes.items.forEach((f) => { formByLegacyId[String(f.legacyId)] = f; });
+  const initByLegacyId = {};
+  initRes.items.forEach((i) => { initByLegacyId[String(i.legacyId)] = i.initiativeName; });
+  // ensure full initiative map (the descending-20 above may miss some)
+  const allInitRes = await wixData.query('Initiatives').limit(1000).find(OPTS);
+  allInitRes.items.forEach((i) => { initByLegacyId[String(i.legacyId)] = i.initiativeName; });
+
+  const activeSurveys = distRes.items
+    .map((sd) => {
+      const form = formByLegacyId[String(sd.surveyTemplateId)];
+      const initiativeName = form ? (initByLegacyId[String(form.initiativeLegacyId)] || null) : null;
+      return {
+        distributionId: sd.legacyId,
+        title: sd.title,
+        createdAt: sd.createdAt,
+        startDate: sd.startDate,
+        endDate: sd.endDate,
+        status: sd.status,
+        initiativeName,
+      };
+    })
+    .filter((survey) => {
+      if (survey.status === 'closed') return false;
+      const start = (survey.startDate || '').slice(0, 10);
+      const end = (survey.endDate || '').slice(0, 10);
+      return today >= start && today <= end;
+    });
+
+  const notifications = buildNotificationsFeed({
+    userType, surveySubmissions, reports, initiatives, activeSurveys,
+  });
+
+  return { notifications: notifications.slice(0, 50) };
+}
