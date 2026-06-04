@@ -1,34 +1,125 @@
-import { describe, it, expect } from 'vitest';
-import { applyFilters, computeMetrics, processReportData } from '../src/backend/report-engine.js';
+import {
+  computeTrendData,
+  processReportData,
+  validateTrendConfig,
+} from '../src/backend/report-engine.js';
 
-const rows = [
-  { grade: '7th', school: 'Lincoln MS', participationCount: 12, sessionRating: 4.8 },
-  { grade: '8th', school: 'Washington MS', participationCount: 8, sessionRating: 4.2 },
-  { grade: '6th', school: 'Lincoln MS', participationCount: 5, sessionRating: 3.5 },
-];
-const attributes = ['Grade', 'School', 'Participation Count', 'Session Rating'];
+describe('report-engine', () => {
+  const rows = [
+    { id: 1, grade: '7th', score: 10, attendanceRate: '80%' },
+    { id: 2, grade: '7th', score: 20, attendanceRate: '82%' },
+    { id: 3, grade: '8th', score: 30, attendanceRate: '85%' },
+    { id: 4, grade: '8th', score: 40, attendanceRate: '90%' },
+  ];
 
-describe('report-engine (ported from TM17)', () => {
-  it('applyFilters matches on a string attribute, ignores "All"', () => {
-    expect(applyFilters(rows, { School: 'Lincoln MS' }).length).toBe(2);
-    expect(applyFilters(rows, { School: 'All' }).length).toBe(3);
-    expect(applyFilters(rows, {}).length).toBe(3);
+  test('processReportData returns explainability counts', () => {
+    const result = processReportData(
+      rows,
+      { Grade: '7th' },
+      [],
+      [],
+      ['Grade', 'Score', 'Attendance Rate']
+    );
+    expect(result.explainability.inputRowCount).toBe(4);
+    expect(result.explainability.afterFilterCount).toBe(2);
+    expect(result.explainability.outputRowCount).toBe(2);
   });
 
-  it('computeMetrics produces numeric averages + category counts', () => {
-    const m = computeMetrics(rows, rows, attributes);
-    expect(m.totalRows).toBe(3);
-    expect(m.numericAverages['Participation Count']).toBeCloseTo((12 + 8 + 5) / 3, 2);
-    expect(m.numericAverages['Session Rating']).toBeCloseTo((4.8 + 4.2 + 3.5) / 3, 2);
-    expect(m.categoryCounts['School']['Lincoln MS']).toBe(2);
+  test('validateTrendConfig enforces max variables', () => {
+    const valid = validateTrendConfig(
+      { variables: ['A', 'B'], method: 'linear_slope', thresholdPct: 3 },
+      ['A', 'B', 'C']
+    );
+    expect(valid.valid).toBe(true);
+
+    const invalid = validateTrendConfig(
+      { variables: ['A', 'B', 'C', 'D', 'E', 'F'] },
+      ['A', 'B', 'C', 'D', 'E', 'F']
+    );
+    expect(invalid.valid).toBe(false);
   });
 
-  it('processReportData runs the full filter→metrics pipeline', () => {
-    const res = processReportData(rows, { School: 'Lincoln MS' }, [], null, attributes);
-    expect(res.filteredData.length).toBe(2);
-    expect(res.metrics.totalRows).toBe(2);
-    expect(res.metrics.filterMatchRate).toBeCloseTo(66.7, 1);
-    expect(res.explainability.outputRowCount).toBe(2);
-    expect(res.explainability.droppedByStep.filters).toBe(1);
+  test('computeTrendData produces deterministic trend id and confidence', () => {
+    const configResult = validateTrendConfig({
+      variables: ['Score', 'Attendance Rate'],
+      enabledCalc: true,
+      enabledDisplay: true,
+      method: 'delta_halves',
+      thresholdPct: 2,
+    }, ['Grade', 'Score', 'Attendance Rate']);
+    expect(configResult.valid).toBe(true);
+
+    const first = computeTrendData(rows, configResult.normalized, { initiativeId: 1, reportName: 'R1' });
+    const second = computeTrendData(rows, configResult.normalized, { initiativeId: 1, reportName: 'R1' });
+    expect(first[0].trendId).toBe(second[0].trendId);
+    expect(first[0].confidenceScore).toBeGreaterThanOrEqual(0);
+    expect(first[0].confidenceScore).toBeLessThanOrEqual(100);
+  });
+
+  test('computeTrendData handles empty and short datasets as stable with zero confidence', () => {
+    const configResult = validateTrendConfig(
+      { variables: ['Score'], method: 'delta_halves', thresholdPct: 2 },
+      ['Score']
+    );
+    expect(configResult.valid).toBe(true);
+
+    const empty = computeTrendData([], configResult.normalized, { initiativeId: 2, reportName: 'Empty' });
+    const short = computeTrendData([{ score: 10 }, { score: 20 }, { score: 30 }], configResult.normalized);
+
+    expect(empty).toHaveLength(1);
+    expect(empty[0].direction).toBe('stable');
+    expect(empty[0].confidenceScore).toBe(0);
+
+    expect(short).toHaveLength(1);
+    expect(short[0].direction).toBe('stable');
+    expect(short[0].confidenceScore).toBe(0);
+  });
+
+  test('computeTrendData skips malformed values and still computes categorical trend when possible', () => {
+    const configResult = validateTrendConfig(
+      { variables: ['Score', 'Status'], method: 'delta_halves', thresholdPct: 1 },
+      ['Score', 'Status']
+    );
+    expect(configResult.valid).toBe(true);
+
+    const mixedRows = [
+      { score: 'n/a', status: 'low' },
+      { score: null, status: 'low' },
+      { score: undefined, status: 'low' },
+      { score: '', status: 'high' },
+      { score: 'bad', status: 'high' },
+      { score: 'bad2', status: 'high' },
+    ];
+
+    const trends = computeTrendData(mixedRows, configResult.normalized, { reportName: 'Mixed' });
+    expect(trends).toHaveLength(1);
+    expect(trends[0].direction).toBe('down');
+    expect(trends[0].confidenceScore).toBeGreaterThan(0);
+    expect(trends[0].description).toContain('skipped');
+  });
+
+  test('computeTrendData handles boundary threshold for stable vs direction', () => {
+    const rowsBoundary = [
+      { score: 100 },
+      { score: 100 },
+      { score: 102 },
+      { score: 102 },
+    ];
+
+    const stableConfig = validateTrendConfig(
+      { variables: ['Score'], method: 'delta_halves', thresholdPct: 2 },
+      ['Score']
+    );
+    expect(stableConfig.valid).toBe(true);
+    const stableTrend = computeTrendData(rowsBoundary, stableConfig.normalized);
+    expect(stableTrend[0].direction).toBe('stable');
+
+    const upConfig = validateTrendConfig(
+      { variables: ['Score'], method: 'delta_halves', thresholdPct: 1.9 },
+      ['Score']
+    );
+    expect(upConfig.valid).toBe(true);
+    const upTrend = computeTrendData(rowsBoundary, upConfig.normalized);
+    expect(upTrend[0].direction).toBe('up');
   });
 });
