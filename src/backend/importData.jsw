@@ -1,0 +1,743 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+/**
+ * importData.jsw — Velo classic backend module.
+ *
+ * Ported from TM17_ASRS src/app/api/admin/import/route.js + src/lib/import-batch.js
+ *
+ * File-upload (multipart) is not portable to Velo. Instead callers pass:
+ *   - rows: an already-parsed array of objects, OR
+ *   - fileContent (string) + fileType ('csv' | 'json') which we parse here.
+ * (No PapaParse dependency in Velo backend — a small CSV parser is included.)
+ *
+ * Permission key required for all mutating ops: 'import.manage'.
+ */
+
+const MAX_ROWS = 5000;
+
+// Map old logical "table" keys -> Velo collection names.
+const COLLECTION_FOR_TABLE = {
+  initiative: 'Initiatives',
+  category: 'Categories',
+  field: 'Fields',
+  field_options: 'FieldOptions',
+  submission: 'Submissions',
+  submission_value: 'SubmissionValues',
+};
+
+// snake_case (import) column -> camelCase Velo field, per table.
+const FIELD_MAP = {
+  initiative: {
+    initiative_name: 'initiativeName',
+    description: 'description',
+  },
+  category: {
+    category_name: 'categoryName',
+    description: 'description',
+  },
+  field: {
+    field_key: 'fieldKey',
+    field_label: 'fieldLabel',
+    field_type: 'fieldType',
+    scope: 'scope',
+    initiative_id: 'initiativeLegacyId',
+    is_filterable: 'isFilterable',
+    is_required_default: 'isRequiredDefault',
+  },
+  field_options: {
+    field_id: 'fieldLegacyId',
+    option_value: 'optionValue',
+    display_label: 'displayLabel',
+    display_order: 'displayOrder',
+  },
+  submission: {
+    initiative_id: 'initiativeLegacyId',
+    form_id: 'formLegacyId',
+    submitted_at: 'submittedAt',
+    submitted_by_user_id: 'submittedByUserLegacyId',
+  },
+  submission_value: {
+    submission_id: 'submissionLegacyId',
+    field_id: 'fieldLegacyId',
+    value_text: 'valueText',
+    value_number: 'valueNumber',
+    value_date: 'valueDate',
+    value_bool: 'valueBool',
+    value_json: 'valueJson',
+  },
+};
+
+// Schemas keyed by the import "table" key. `column` names are the snake_case
+// import headers; `target` is the Velo field. uniqueKey/autoId are still
+// expressed in import-column terms for parity with the original UX.
+const TABLE_SCHEMAS = {
+  initiative: {
+    label: 'Initiatives',
+    columns: {
+      initiative_name: { type: 'text', required: true },
+      description: { type: 'text' },
+    },
+    uniqueKey: 'initiative_name',
+    autoId: 'initiative_id',
+  },
+  category: {
+    label: 'Categories',
+    columns: {
+      category_name: { type: 'text', required: true },
+      description: { type: 'text' },
+    },
+    uniqueKey: 'category_name',
+    autoId: 'category_id',
+  },
+  field: {
+    label: 'Fields',
+    columns: {
+      field_key: { type: 'text', required: true },
+      field_label: { type: 'text', required: true },
+      field_type: {
+        type: 'enum',
+        required: true,
+        values: ['text', 'number', 'date', 'boolean', 'select', 'multiselect', 'rating', 'json', 'choice'],
+      },
+      scope: {
+        type: 'enum',
+        values: ['common', 'initiative_specific', 'staff_only'],
+        default: 'common',
+      },
+      initiative_id: { type: 'fk', references: 'initiative' },
+      is_filterable: { type: 'boolean', default: false },
+      is_required_default: { type: 'boolean', default: false },
+    },
+    uniqueKey: 'field_key',
+    autoId: 'field_id',
+  },
+  field_options: {
+    label: 'Field Options',
+    columns: {
+      field_id: { type: 'fk', required: true, references: 'field' },
+      option_value: { type: 'text', required: true },
+      display_label: { type: 'text', required: true },
+      display_order: { type: 'integer', default: 0 },
+    },
+    autoId: 'field_option_id',
+  },
+  submission: {
+    label: 'Submissions',
+    columns: {
+      initiative_id: { type: 'fk', required: true, references: 'initiative' },
+      form_id: { type: 'fk', required: true, references: 'form' },
+      submitted_at: { type: 'text' },
+      submitted_by_user_id: { type: 'fk', references: 'user' },
+    },
+    autoId: 'submission_id',
+  },
+  submission_value: {
+    label: 'Submission Values',
+    columns: {
+      submission_id: { type: 'fk', required: true, references: 'submission' },
+      field_id: { type: 'fk', required: true, references: 'field' },
+      value_text: { type: 'text' },
+      value_number: { type: 'number' },
+      value_date: { type: 'text' },
+      value_bool: { type: 'boolean' },
+      value_json: { type: 'text' },
+    },
+    autoId: 'submission_value_id',
+  },
+};
+
+// Logical FK reference table -> Velo collection (for existence checks).
+const FK_COLLECTION = {
+  initiative: 'Initiatives',
+  category: 'Categories',
+  field: 'Fields',
+  submission: 'Submissions',
+  form: 'Forms',
+  user: 'UserProfiles',
+};
+
+/* ----------------------------- helpers ----------------------------- */
+
+async function requirePermission(key) {
+  const access = await getCurrentAccess();
+  if (!access || !access.permissions || !access.permissions.includes(key)) {
+    throw new Error(`Forbidden: ${key}`);
+  }
+  return access;
+}
+
+async function bestEffortAudit(entry) {
+  try {
+    const r = await wixData.query('AuditLog')
+      .descending('legacyId').limit(1).find({ suppressAuth: true });
+    const nextId = r.items.length ? Number(r.items[0].legacyId || 0) + 1 : 1;
+    await wixData.insert('AuditLog', {
+      legacyId: nextId,
+      event: entry.event,
+      userEmail: entry.userEmail || null,
+      targetType: entry.targetType || null,
+      targetId: entry.targetId || null,
+      reasonType: entry.reasonType || null,
+      reasonText: entry.reasonText || null,
+      payload: entry.payload || null,
+      createdAt: new Date().toISOString(),
+    }, { suppressAuth: true });
+  } catch (e) {
+    // best-effort: swallow
+  }
+}
+
+async function nextLegacyId(collection) {
+  const r = await wixData.query(collection)
+    .descending('legacyId').limit(1).find({ suppressAuth: true });
+  return r.items.length ? Number(r.items[0].legacyId || 0) + 1 : 1;
+}
+
+// Minimal CSV parser (header row, RFC-4180-ish quoting). Returns array of objects.
+function parseCsv(text) {
+  const rows = [];
+  let field = '';
+  let record = [];
+  let inQuotes = false;
+  let i = 0;
+  const pushField = () => { record.push(field); field = ''; };
+  const pushRecord = () => { rows.push(record); record = []; };
+
+  while (i < text.length) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i += 2; continue; }
+        inQuotes = false; i++; continue;
+      }
+      field += ch; i++; continue;
+    }
+    if (ch === '"') { inQuotes = true; i++; continue; }
+    if (ch === ',') { pushField(); i++; continue; }
+    if (ch === '\r') { i++; continue; }
+    if (ch === '\n') { pushField(); pushRecord(); i++; continue; }
+    field += ch; i++;
+  }
+  // flush trailing
+  if (field.length > 0 || record.length > 0) { pushField(); pushRecord(); }
+
+  if (rows.length === 0) return [];
+  const headers = rows[0].map((h) => String(h).trim());
+  const out = [];
+  for (let r = 1; r < rows.length; r++) {
+    const cells = rows[r];
+    // skip fully-empty lines
+    if (cells.length === 1 && String(cells[0]).trim() === '') continue;
+    const obj = {};
+    headers.forEach((h, idx) => { obj[h] = cells[idx] !== undefined ? cells[idx] : ''; });
+    out.push(obj);
+  }
+  return out;
+}
+
+function parseFileContent(text, fileType) {
+  if (fileType === 'json') {
+    const parsed = JSON.parse(text);
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    if (rows.length === 0) throw new Error('JSON file contains no data');
+    return rows;
+  }
+  const data = parseCsv(text);
+  if (data.length === 0) throw new Error('CSV file contains no data rows');
+  return data;
+}
+
+// Resolve input rows from either `rows` array or fileContent+fileType.
+function resolveRows({ rows, fileContent, fileType }) {
+  if (Array.isArray(rows)) {
+    if (rows.length === 0) throw new Error('rows array is empty');
+    return rows;
+  }
+  if (typeof fileContent === 'string' && fileContent.length) {
+    if (!['csv', 'json'].includes(fileType)) {
+      throw new Error('fileType must be "csv" or "json" when passing fileContent');
+    }
+    return parseFileContent(fileContent, fileType);
+  }
+  throw new Error('Provide either a rows[] array or fileContent (string) + fileType');
+}
+
+// Stable token over table/conflictMode/rowCount/sample (parity w/ original SHA token,
+// but Velo backend has no node crypto — we use a deterministic string hash).
+function computePreviewToken(table, conflictMode, rows) {
+  const str = JSON.stringify({ table, conflictMode, rowCount: rows.length, sample: rows.slice(0, 5) });
+  let h1 = 0x811c9dc5;
+  let h2 = 0xcbf29ce4;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = (h1 ^ c) >>> 0; h1 = (h1 * 0x01000193) >>> 0;
+    h2 = (h2 + c) >>> 0; h2 = (h2 * 0x01000193) >>> 0;
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0') +
+    String(rows.length) + ':' + String(table);
+}
+
+/* --------------------------- validation --------------------------- */
+
+// Validate one row. fkCache: { refTable: Set(existingLegacyIds) } for existence checks.
+function validateRow(row, table, schema, columnMapping, fkCache, rowIndex) {
+  const errors = [];
+  const mapped = {}; // keyed by import-column name
+
+  for (const [fileCol, dbCol] of Object.entries(columnMapping)) {
+    if (!dbCol || dbCol === '__skip__') continue;
+    const colSchema = schema.columns[dbCol];
+    if (!colSchema) {
+      errors.push(`Row ${rowIndex + 1}: unknown column "${dbCol}"`);
+      continue;
+    }
+
+    let value = row[fileCol];
+    if (value === undefined || value === null || value === '') {
+      if (colSchema.required) {
+        errors.push(`Row ${rowIndex + 1}: "${dbCol}" is required`);
+      }
+      mapped[dbCol] = colSchema.default !== undefined ? colSchema.default : null;
+      continue;
+    }
+
+    value = String(value).trim();
+
+    if (colSchema.type === 'integer' || colSchema.type === 'number') {
+      const num = Number(value);
+      if (isNaN(num)) {
+        errors.push(`Row ${rowIndex + 1}: "${dbCol}" must be a number, got "${value}"`);
+        continue;
+      }
+      mapped[dbCol] = num;
+    } else if (colSchema.type === 'boolean') {
+      const lower = value.toLowerCase();
+      if (['1', 'true', 'yes'].includes(lower)) mapped[dbCol] = true;
+      else if (['0', 'false', 'no', ''].includes(lower)) mapped[dbCol] = false;
+      else {
+        errors.push(`Row ${rowIndex + 1}: "${dbCol}" must be boolean, got "${value}"`);
+        continue;
+      }
+    } else if (colSchema.type === 'enum') {
+      if (!colSchema.values.includes(value)) {
+        errors.push(`Row ${rowIndex + 1}: "${dbCol}" must be one of [${colSchema.values.join(', ')}], got "${value}"`);
+        continue;
+      }
+      mapped[dbCol] = value;
+    } else if (colSchema.type === 'fk') {
+      const id = Number(value);
+      if (isNaN(id) || id <= 0) {
+        errors.push(`Row ${rowIndex + 1}: "${dbCol}" must be a positive integer ID, got "${value}"`);
+        continue;
+      }
+      const refTable = colSchema.references;
+      const cache = fkCache[refTable];
+      // Only enforce existence if we pre-loaded the ref collection.
+      if (cache && !cache.has(id)) {
+        errors.push(`Row ${rowIndex + 1}: "${dbCol}" references ${refTable}(${id}) which does not exist`);
+        continue;
+      }
+      mapped[dbCol] = id;
+    } else {
+      mapped[dbCol] = value;
+    }
+  }
+
+  // Required columns that weren't mapped at all.
+  for (const [colName, colSchema] of Object.entries(schema.columns)) {
+    if (colSchema.required && mapped[colName] === undefined) {
+      const isMapped = Object.values(columnMapping).includes(colName);
+      if (!isMapped) {
+        errors.push(`Row ${rowIndex + 1}: required column "${colName}" is not mapped`);
+      }
+    }
+  }
+
+  return { mapped, errors };
+}
+
+// Build the FK existence cache for the FK ref tables used by this schema.
+async function buildFkCache(schema) {
+  const refTables = new Set();
+  for (const colSchema of Object.values(schema.columns)) {
+    if (colSchema.type === 'fk' && FK_COLLECTION[colSchema.references]) {
+      refTables.add(colSchema.references);
+    }
+  }
+  const cache = {};
+  for (const refTable of refTables) {
+    const coll = FK_COLLECTION[refTable];
+    const ids = new Set();
+    let skip = 0;
+    // Page through legacyIds.
+    while (true) {
+      const r = await wixData.query(coll)
+        .limit(1000).skip(skip).find({ suppressAuth: true });
+      for (const it of r.items) {
+        if (it.legacyId !== undefined && it.legacyId !== null) ids.add(Number(it.legacyId));
+      }
+      if (r.items.length < 1000) break;
+      skip += 1000;
+    }
+    cache[refTable] = ids;
+  }
+  return cache;
+}
+
+// Translate an import-column-keyed mapped row into a Velo record (camelCase fields).
+function toVeloRecord(table, mappedRow) {
+  const map = FIELD_MAP[table];
+  const rec = {};
+  for (const [importCol, val] of Object.entries(mappedRow)) {
+    const target = map[importCol];
+    if (!target) continue; // unmapped/unknown import column
+    rec[target] = val;
+  }
+  return rec;
+}
+
+// The Velo field name backing the schema.uniqueKey import column, if any.
+function uniqueVeloField(table, schema) {
+  if (!schema.uniqueKey) return null;
+  return FIELD_MAP[table][schema.uniqueKey] || null;
+}
+
+/* ------------------------- insert/upsert -------------------------- */
+
+async function insertRows(table, schema, validRows, conflictMode) {
+  const results = { inserted: 0, updated: 0, skipped: 0, errors: [] };
+  if (validRows.length === 0) return results;
+
+  const collection = COLLECTION_FOR_TABLE[table];
+  const uniqueField = uniqueVeloField(table, schema);
+
+  // Preload existing records keyed by unique field for upsert/skip semantics.
+  let existingByUnique = null;
+  if (uniqueField && (conflictMode === 'upsert' || conflictMode === 'skip')) {
+    existingByUnique = new Map();
+    let skip = 0;
+    while (true) {
+      const r = await wixData.query(collection)
+        .limit(1000).skip(skip).find({ suppressAuth: true });
+      for (const it of r.items) {
+        const k = it[uniqueField];
+        if (k !== undefined && k !== null) existingByUnique.set(String(k), it);
+      }
+      if (r.items.length < 1000) break;
+      skip += 1000;
+    }
+  }
+
+  let nextId = await nextLegacyId(collection);
+
+  for (let i = 0; i < validRows.length; i++) {
+    const rec = toVeloRecord(table, validRows[i]);
+    const uniqueVal = uniqueField ? rec[uniqueField] : undefined;
+    const existing = (existingByUnique && uniqueVal !== undefined && uniqueVal !== null)
+      ? existingByUnique.get(String(uniqueVal))
+      : undefined;
+
+    try {
+      if (existing) {
+        if (conflictMode === 'skip') {
+          results.skipped++;
+          continue;
+        }
+        if (conflictMode === 'upsert') {
+          const merged = Object.assign({}, existing, rec);
+          // never overwrite legacyId on update
+          merged.legacyId = existing.legacyId;
+          await wixData.update(collection, merged, { suppressAuth: true });
+          results.updated++;
+          continue;
+        }
+        // conflictMode === 'fail' falls through to insert and will likely error
+      }
+
+      // fresh insert
+      if (rec.legacyId === undefined || rec.legacyId === null) {
+        rec.legacyId = nextId++;
+      }
+      const inserted = await wixData.insert(collection, rec, { suppressAuth: true });
+      if (uniqueField && existingByUnique && uniqueVal !== undefined && uniqueVal !== null) {
+        existingByUnique.set(String(uniqueVal), inserted);
+      }
+      results.inserted++;
+    } catch (err) {
+      if (conflictMode === 'fail') throw err;
+      results.errors.push(`Row ${i + 1}: ${err.message}`);
+      results.skipped++;
+    }
+  }
+
+  return results;
+}
+
+/* =============================================================== */
+/* ===================== EXPORTED FUNCTIONS ====================== */
+/* =============================================================== */
+
+/**
+ * GET equivalent: list importable tables + their column schemas.
+ * Requires 'import.manage'.
+ */
+export async function getImportSchemas() {
+  await requirePermission('import.manage');
+  const tables = Object.entries(TABLE_SCHEMAS).map(([key, schema]) => ({
+    name: key,
+    label: schema.label,
+    collection: COLLECTION_FOR_TABLE[key],
+    columns: Object.entries(schema.columns).map(([colName, colDef]) => ({
+      name: colName,
+      type: colDef.type,
+      required: !!colDef.required,
+      values: colDef.values || null,
+    })),
+  }));
+  return { success: true, tables };
+}
+
+/**
+ * POST(action='preview') equivalent.
+ * params: { table, rows?, fileContent?, fileType?, conflictMode }
+ * Returns auto-mapping + preview rows + previewToken.
+ */
+export async function previewImport(params = {}) {
+  const access = await requirePermission('import.manage');
+  const { table, conflictMode } = params;
+
+  if (!table || !TABLE_SCHEMAS[table]) {
+    throw new Error(`Invalid table. Allowed: ${Object.keys(TABLE_SCHEMAS).join(', ')}`);
+  }
+  if (!['skip', 'fail', 'upsert'].includes(conflictMode)) {
+    throw new Error('conflictMode must be "skip", "fail", or "upsert"');
+  }
+
+  const schema = TABLE_SCHEMAS[table];
+  const rows = resolveRows(params);
+
+  if (rows.length > MAX_ROWS) {
+    throw new Error(`File contains ${rows.length} rows. Maximum allowed is ${MAX_ROWS}.`);
+  }
+
+  const fileColumns = Object.keys(rows[0] || {});
+
+  // Auto-map where a file header exactly matches an import column name.
+  const autoMapping = {};
+  for (const fileCol of fileColumns) {
+    autoMapping[fileCol] = schema.columns[fileCol] ? fileCol : '__skip__';
+  }
+
+  const previewRows = rows.slice(0, 10);
+  const token = computePreviewToken(table, conflictMode, rows);
+
+  await bestEffortAudit({
+    event: 'import.previewed',
+    userEmail: access.email,
+    targetType: table,
+    payload: { rowCount: rows.length, conflictMode },
+  });
+
+  return {
+    success: true,
+    fileColumns,
+    dbColumns: Object.entries(schema.columns).map(([name, def]) => ({
+      name,
+      type: def.type,
+      required: !!def.required,
+    })),
+    autoMapping,
+    previewRows,
+    totalRows: rows.length,
+    previewToken: token,
+  };
+}
+
+/**
+ * POST(action='execute') equivalent.
+ * params: { table, rows?, fileContent?, fileType?, conflictMode, columnMapping, previewToken }
+ * Validates all rows then inserts/upserts/skips into the target collection.
+ */
+export async function executeImport(params = {}) {
+  const access = await requirePermission('import.manage');
+  const { table, conflictMode, columnMapping, previewToken } = params;
+
+  if (!table || !TABLE_SCHEMAS[table]) {
+    throw new Error(`Invalid table. Allowed: ${Object.keys(TABLE_SCHEMAS).join(', ')}`);
+  }
+  if (!['skip', 'fail', 'upsert'].includes(conflictMode)) {
+    throw new Error('conflictMode must be "skip", "fail", or "upsert"');
+  }
+  if (!columnMapping || typeof columnMapping !== 'object') {
+    throw new Error('columnMapping is required for execute');
+  }
+
+  const schema = TABLE_SCHEMAS[table];
+  const rows = resolveRows(params);
+
+  if (rows.length > MAX_ROWS) {
+    throw new Error(`File contains ${rows.length} rows. Maximum allowed is ${MAX_ROWS}.`);
+  }
+
+  // Verify preview token (guards against file/settings change since preview).
+  const expectedToken = computePreviewToken(table, conflictMode, rows);
+  if (previewToken !== expectedToken) {
+    const err = new Error('Preview token mismatch. The file or settings changed since preview. Please re-preview.');
+    err.code = 'PREVIEW_TOKEN_MISMATCH';
+    throw err;
+  }
+
+  const fkCache = await buildFkCache(schema);
+
+  const validRows = [];
+  const allErrors = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const { mapped, errors } = validateRow(rows[i], table, schema, columnMapping, fkCache, i);
+    if (errors.length > 0) {
+      allErrors.push(...errors);
+      if (conflictMode === 'fail') {
+        return {
+          success: false,
+          error: 'Validation failed',
+          validationErrors: allErrors,
+          inserted: 0,
+          updated: 0,
+          skipped: 0,
+          errors: allErrors.length,
+        };
+      }
+    } else {
+      validRows.push(mapped);
+    }
+  }
+
+  let insertResult;
+  try {
+    insertResult = await insertRows(table, schema, validRows, conflictMode);
+  } catch (err) {
+    return {
+      success: false,
+      error: `Insert failed: ${err.message}`,
+      inserted: 0,
+      updated: 0,
+      skipped: 0,
+      errors: 1,
+    };
+  }
+
+  await bestEffortAudit({
+    event: 'import.executed',
+    userEmail: access.email,
+    targetType: table,
+    payload: {
+      conflictMode,
+      totalRows: rows.length,
+      inserted: insertResult.inserted,
+      updated: insertResult.updated,
+      skipped: insertResult.skipped + allErrors.length,
+      errors: insertResult.errors.length + allErrors.length,
+    },
+  });
+
+  return {
+    success: true,
+    totalRows: rows.length,
+    inserted: insertResult.inserted,
+    updated: insertResult.updated,
+    skipped: insertResult.skipped + allErrors.length,
+    validationErrors: [...allErrors, ...insertResult.errors],
+  };
+}
+
+/* ------------------------- batch helpers -------------------------- */
+/* Ported from src/lib/import-batch.js (pure functions, no DB). */
+
+export const DEFAULT_IMPORT_ORDER = [
+  'initiative',
+  'category',
+  'field',
+  'field_options',
+  'submission',
+  'submission_value',
+];
+
+export async function getImportFileType(fileName) {
+  if (typeof fileName !== 'string') return null;
+  const normalized = fileName.toLowerCase();
+  if (normalized.endsWith('.csv')) return 'csv';
+  if (normalized.endsWith('.json')) return 'json';
+  return null;
+}
+
+export async function inferImportTable(fileName, allowedTables = []) {
+  const fileType = await getImportFileType(fileName);
+  if (!fileType) return null;
+  const normalizedBaseName = fileName.slice(0, -(fileType.length + 1)).toLowerCase();
+  const match = allowedTables.find((t) => t.toLowerCase() === normalizedBaseName);
+  return match === undefined ? null : match;
+}
+
+export async function summarizeBatchResults(results = []) {
+  return results.reduce((summary, result) => ({
+    totalFiles: summary.totalFiles + 1,
+    successfulFiles: summary.successfulFiles + (result.success ? 1 : 0),
+    failedFiles: summary.failedFiles + (result.success ? 0 : 1),
+    totalRows: summary.totalRows + (result.totalRows || 0),
+    inserted: summary.inserted + (result.inserted || 0),
+    updated: summary.updated + (result.updated || 0),
+    skipped: summary.skipped + (result.skipped || 0),
+  }), {
+    totalFiles: 0, successfulFiles: 0, failedFiles: 0,
+    totalRows: 0, inserted: 0, updated: 0, skipped: 0,
+  });
+}
+
+/**
+ * Batch import: array of { fileName, rows?|fileContent?, fileType?, conflictMode,
+ * columnMapping, previewToken, table? }. Each file is previewed-then-executed
+ * by the caller normally; here we run executeImport per file in dependency order.
+ * Requires 'import.manage'.
+ */
+export async function executeBatchImport(files = [], importOrder = DEFAULT_IMPORT_ORDER) {
+  await requirePermission('import.manage');
+
+  const allowed = Object.keys(TABLE_SCHEMAS);
+  const orderMap = new Map(importOrder.map((t, idx) => [t, idx]));
+
+  // Resolve table per file (explicit or inferred from name), keep original order as tiebreak.
+  const prepared = [];
+  for (let idx = 0; idx < files.length; idx++) {
+    const f = files[idx];
+    const table = f.table || await inferImportTable(f.fileName || '', allowed);
+    prepared.push({ file: f, table, originalIndex: idx });
+  }
+
+  prepared.sort((a, b) => {
+    const ao = orderMap.has(a.table) ? orderMap.get(a.table) : Number.MAX_SAFE_INTEGER;
+    const bo = orderMap.has(b.table) ? orderMap.get(b.table) : Number.MAX_SAFE_INTEGER;
+    if (ao !== bo) return ao - bo;
+    return a.originalIndex - b.originalIndex;
+  });
+
+  const results = [];
+  for (const { file, table } of prepared) {
+    if (!table) {
+      results.push({ success: false, fileName: file.fileName, error: 'Could not infer table' });
+      continue;
+    }
+    try {
+      const r = await executeImport(Object.assign({}, file, { table }));
+      results.push(Object.assign({ fileName: file.fileName, table }, r));
+    } catch (err) {
+      results.push({ success: false, fileName: file.fileName, table, error: err.message });
+    }
+  }
+
+  return {
+    success: results.every((r) => r.success),
+    results,
+    summary: await summarizeBatchResults(results),
+  };
+}

@@ -1,0 +1,371 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+/**
+ * categoriesAdmin.jsw
+ *
+ * Ported from TM17_ASRS Next.js routes:
+ *   - src/app/api/categories/[id]/route.js          (GET/PUT/DELETE)
+ *   - src/app/api/categories/[id]/reassign/route.js (POST reassign)
+ *
+ * Permission gate for all operations: 'initiatives.manage'.
+ * All wix-data calls run backend-only with { suppressAuth: true }.
+ *
+ * Collections used (exact names/fields per DATA MODEL):
+ *   - Categories            (legacyId, categoryName, description, createdAt, updatedAt)
+ *   - InitiativeCategories  (legacyId, initiativeLegacyId, categoryLegacyId, addedAt)
+ *   - Initiatives           (legacyId, initiativeName, ...)   [for linked-initiative lookup]
+ *   - AuditLog              (legacyId, event, userEmail, targetType, targetId, reasonType, reasonText, payload, createdAt)
+ */
+
+const SUPPRESS = { suppressAuth: true };
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Find a single Categories record by its legacyId.
+ * Returns the full Wix record (including _id) or null.
+ */
+async function getCategoryByLegacyId(categoryLegacyId) {
+  const r = await wixData
+    .query('Categories')
+    .eq('legacyId', categoryLegacyId)
+    .limit(1)
+    .find(SUPPRESS);
+  return r.items.length ? r.items[0] : null;
+}
+
+/**
+ * Find a single Categories record by exact categoryName.
+ * Returns the record or null.
+ */
+async function getCategoryByName(categoryName) {
+  const r = await wixData
+    .query('Categories')
+    .eq('categoryName', categoryName)
+    .limit(1)
+    .find(SUPPRESS);
+  return r.items.length ? r.items[0] : null;
+}
+
+/**
+ * Find a single Initiatives record by legacyId. Returns record or null.
+ */
+async function getInitiativeByLegacyId(initiativeLegacyId) {
+  const r = await wixData
+    .query('Initiatives')
+    .eq('legacyId', initiativeLegacyId)
+    .limit(1)
+    .find(SUPPRESS);
+  return r.items.length ? r.items[0] : null;
+}
+
+/**
+ * Compute next legacyId for a collection: max(existing legacyId) + 1.
+ */
+async function nextLegacyId(collection) {
+  const r = await wixData
+    .query(collection)
+    .descending('legacyId')
+    .limit(1)
+    .find(SUPPRESS);
+  const maxId = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
+  return maxId + 1;
+}
+
+/**
+ * Best-effort audit log insert. Never throws.
+ */
+async function writeAudit(entry) {
+  try {
+    const legacyId = await nextLegacyId('AuditLog');
+    await wixData.insert(
+      'AuditLog',
+      {
+        legacyId,
+        event: entry.event,
+        userEmail: entry.userEmail || null,
+        targetType: entry.targetType || null,
+        targetId: entry.targetId != null ? String(entry.targetId) : null,
+        reasonType: entry.reasonType || null,
+        reasonText: entry.reasonText || null,
+        payload: entry.payload || null,
+        createdAt: new Date().toISOString(),
+      },
+      SUPPRESS
+    );
+  } catch (err) {
+    console.error('Audit log failed for', entry && entry.event, err && (err.message || err));
+  }
+}
+
+/**
+ * Enforce the initiatives.manage permission. Returns the access object.
+ */
+async function requireManage() {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) {
+    throw new Error('Forbidden: initiatives.manage');
+  }
+  return access;
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/categories/[id]  ->  getCategory
+// ---------------------------------------------------------------------------
+
+/**
+ * Fetch a single category by its legacyId.
+ * @param {number} id - category legacyId
+ * @returns {Promise<{success:true, category:object}>}
+ * @throws Error('Category not found') / Error('Forbidden: initiatives.manage')
+ */
+export async function getCategory(id) {
+  await requireManage();
+
+  const categoryId = Number(id);
+  const category = await getCategoryByLegacyId(categoryId);
+
+  if (!category) {
+    throw new Error('Category not found');
+  }
+
+  return { success: true, category };
+}
+
+// ---------------------------------------------------------------------------
+// PUT /api/categories/[id]  ->  updateCategory
+// ---------------------------------------------------------------------------
+
+/**
+ * Update a category's name and/or description.
+ * Only provided fields are changed (mirrors the original partial-update logic).
+ * @param {number} id - category legacyId
+ * @param {{category_name?:string, description?:string}} body
+ * @returns {Promise<{success:true, category:object}>}
+ * @throws Error('Category not found')
+ * @throws Error('Category with this name already exists')
+ */
+export async function updateCategory(id, body) {
+  const access = await requireManage();
+
+  const categoryId = Number(id);
+  const input = body || {};
+  const { category_name, description } = input;
+
+  const existing = await getCategoryByLegacyId(categoryId);
+  if (!existing) {
+    throw new Error('Category not found');
+  }
+
+  // Normalize existing description (Wix may return undefined for empty fields).
+  const existingDesc = existing.description != null ? existing.description : null;
+
+  // Only update provided fields.
+  const updateName = category_name
+    ? String(category_name).trim()
+    : existing.categoryName;
+  const updateDesc =
+    description !== undefined
+      ? (String(description).trim() || null)
+      : existingDesc;
+
+  // Duplicate-name check (only when the name is actually changing).
+  if (category_name && updateName !== existing.categoryName) {
+    const duplicate = await getCategoryByName(updateName);
+    if (duplicate && duplicate.legacyId !== categoryId) {
+      throw new Error('Category with this name already exists');
+    }
+  }
+
+  // Apply update against the existing Wix record (preserves _id and other fields).
+  const toUpdate = {
+    ...existing,
+    categoryName: updateName,
+    description: updateDesc,
+    updatedAt: new Date().toISOString(),
+  };
+  const updated = await wixData.update('Categories', toUpdate, SUPPRESS);
+
+  // Audit: record the field-level changes (best-effort).
+  const changes = {};
+  if (updateName !== existing.categoryName) {
+    changes.category_name = { from: existing.categoryName, to: updateName };
+  }
+  if (updateDesc !== existingDesc) {
+    changes.description = { from: existingDesc, to: updateDesc };
+  }
+  await writeAudit({
+    event: 'category.updated',
+    userEmail: access.email,
+    targetType: 'category',
+    targetId: categoryId,
+    payload: { changes },
+  });
+
+  return { success: true, category: updated };
+}
+
+// ---------------------------------------------------------------------------
+// DELETE /api/categories/[id]  ->  deleteCategory
+// ---------------------------------------------------------------------------
+
+/**
+ * Delete a category. Refuses if any initiatives are still linked to it.
+ * @param {number} id - category legacyId
+ * @returns {Promise<{success:true, message:string}>}
+ * @throws Error('Category not found')
+ * @throws Error('Category has linked initiatives') (with .linked attached)
+ */
+export async function deleteCategory(id) {
+  const access = await requireManage();
+
+  const categoryId = Number(id);
+
+  const existing = await getCategoryByLegacyId(categoryId);
+  if (!existing) {
+    throw new Error('Category not found');
+  }
+
+  // Find linked initiatives (replaces the SQL JOIN with two queries by legacyId).
+  const linkRes = await wixData
+    .query('InitiativeCategories')
+    .eq('categoryLegacyId', categoryId)
+    .limit(1000)
+    .find(SUPPRESS);
+
+  if (linkRes.items.length > 0) {
+    const linked = [];
+    for (const link of linkRes.items) {
+      const initiative = await getInitiativeByLegacyId(link.initiativeLegacyId);
+      linked.push({
+        initiative_id: link.initiativeLegacyId,
+        initiative_name: initiative ? initiative.initiativeName : null,
+      });
+    }
+    const err = new Error('Category has linked initiatives');
+    err.linked = linked;
+    throw err;
+  }
+
+  // No links -> safe to delete.
+  await wixData.remove('Categories', existing._id, SUPPRESS);
+
+  await writeAudit({
+    event: 'category.deleted',
+    userEmail: access.email,
+    targetType: 'category',
+    targetId: categoryId,
+    payload: { deleted_name: existing.categoryName },
+  });
+
+  return {
+    success: true,
+    message: `Category "${existing.categoryName}" deleted successfully`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/categories/[id]/reassign  ->  reassignCategory
+// ---------------------------------------------------------------------------
+
+/**
+ * Move all initiative-category links from the source category to the target
+ * category (avoiding duplicate links), then delete the source category.
+ *
+ * @param {number} id - source category legacyId
+ * @param {{reassign_to_category_id:number}} body
+ * @returns {Promise<{success:true, message:string}>}
+ * @throws Error('Invalid reassign_to_category_id')
+ * @throws Error('Source category not found') / Error('Target category not found')
+ */
+export async function reassignCategory(id, body) {
+  const access = await requireManage();
+
+  const fromId = Number(id);
+  const input = body || {};
+  const toId = Number(input.reassign_to_category_id);
+
+  if (!toId || Number.isNaN(toId) || toId === fromId) {
+    throw new Error('Invalid reassign_to_category_id');
+  }
+
+  // Verify both categories exist.
+  const fromCat = await getCategoryByLegacyId(fromId);
+  const toCat = await getCategoryByLegacyId(toId);
+
+  if (!fromCat) throw new Error('Source category not found');
+  if (!toCat) throw new Error('Target category not found');
+
+  // All links currently pointing at the source category.
+  const fromLinksRes = await wixData
+    .query('InitiativeCategories')
+    .eq('categoryLegacyId', fromId)
+    .limit(1000)
+    .find(SUPPRESS);
+  const fromLinks = fromLinksRes.items;
+
+  // All links currently pointing at the target category (to avoid duplicates,
+  // replacing the SQL "INSERT OR IGNORE" semantics).
+  const toLinksRes = await wixData
+    .query('InitiativeCategories')
+    .eq('categoryLegacyId', toId)
+    .limit(1000)
+    .find(SUPPRESS);
+  const toInitiativeIds = new Set(
+    toLinksRes.items.map((l) => l.initiativeLegacyId)
+  );
+
+  let reassigned = 0;
+  let legacyCursor = await nextLegacyId('InitiativeCategories');
+
+  for (const link of fromLinks) {
+    const initiativeId = link.initiativeLegacyId;
+    // Only create a target link if one doesn't already exist (INSERT OR IGNORE).
+    if (!toInitiativeIds.has(initiativeId)) {
+      await wixData.insert(
+        'InitiativeCategories',
+        {
+          legacyId: legacyCursor++,
+          initiativeLegacyId: initiativeId,
+          categoryLegacyId: toId,
+          addedAt: new Date().toISOString(),
+        },
+        SUPPRESS
+      );
+      toInitiativeIds.add(initiativeId);
+    }
+    reassigned++;
+  }
+
+  // Remove all links to the source category.
+  for (const link of fromLinks) {
+    await wixData.remove('InitiativeCategories', link._id, SUPPRESS);
+  }
+
+  // Delete the source category itself.
+  await wixData.remove('Categories', fromCat._id, SUPPRESS);
+
+  // Audit (best-effort): record reassignment then deletion.
+  await writeAudit({
+    event: 'category.reassigned',
+    userEmail: access.email,
+    targetType: 'category',
+    targetId: fromId,
+    payload: { reassigned_count: reassigned, to: toId },
+  });
+  await writeAudit({
+    event: 'category.deleted',
+    userEmail: access.email,
+    targetType: 'category',
+    targetId: fromId,
+    payload: { deleted_name: fromCat.categoryName },
+  });
+
+  return {
+    success: true,
+    message: `Reassigned ${reassigned} initiatives and deleted category`,
+  };
+}

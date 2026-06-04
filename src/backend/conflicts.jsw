@@ -1,0 +1,523 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const ALLOWED_FIELDS = [
+  'goalName',
+  'description',
+  'targetMetric',
+  'targetValue',
+  'currentValue',
+  'weight',
+  'scoringMethod',
+  'deadline',
+];
+
+// Map of legacy snake_case patch keys -> camelCase Goals fields. Patches were
+// originally written against snake_case columns, so accept both forms.
+const SNAKE_TO_CAMEL = {
+  goal_name: 'goalName',
+  description: 'description',
+  target_metric: 'targetMetric',
+  target_value: 'targetValue',
+  current_value: 'currentValue',
+  weight: 'weight',
+  scoring_method: 'scoringMethod',
+  deadline: 'deadline',
+};
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function isValidWeight(weight) {
+  const numericWeight = Number(weight);
+  return Number.isFinite(numericWeight) && numericWeight >= 1 && numericWeight <= 100;
+}
+
+function computeGoalScore(goal) {
+  const currentValue = Number(goal.currentValue);
+  const targetValue = Number(goal.targetValue);
+  switch (goal.scoringMethod) {
+    case 'linear':
+      if (targetValue === 0) return 0;
+      return Math.min((currentValue / targetValue) * 100, 100);
+    case 'threshold':
+      return currentValue >= targetValue ? 100 : 0;
+    case 'binary':
+      return currentValue > 0 ? 100 : 0;
+    default:
+      return 0;
+  }
+}
+
+// Normalize an incoming patch object so it uses camelCase field keys, filtered
+// to the allowed set.
+function normalizePatch(patch) {
+  if (!patch || typeof patch !== 'object') return {};
+  const out = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const camel = SNAKE_TO_CAMEL[k] || k;
+    if (ALLOWED_FIELDS.includes(camel)) {
+      out[camel] = v;
+    }
+  }
+  return out;
+}
+
+async function findByLegacyId(collection, legacyId) {
+  const r = await wixData
+    .query(collection)
+    .eq('legacyId', Number(legacyId))
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+async function nextLegacyId(collection) {
+  const r = await wixData
+    .query(collection)
+    .descending('legacyId')
+    .limit(1)
+    .find({ suppressAuth: true });
+  const max = r.items.length ? Number(r.items[0].legacyId) : 0;
+  return (Number.isFinite(max) ? max : 0) + 1;
+}
+
+async function writeAudit(entry) {
+  // Best-effort audit. Never let logging break the operation.
+  try {
+    const legacyId = await nextLegacyId('AuditLog');
+    await wixData.insert(
+      'AuditLog',
+      {
+        legacyId,
+        event: entry.event,
+        userEmail: entry.userEmail || null,
+        targetType: entry.targetType || null,
+        targetId: entry.targetId != null ? String(entry.targetId) : null,
+        reasonType: entry.reasonType || null,
+        reasonText: entry.reasonText || null,
+        payload: entry.payload || null,
+        createdAt: nowIso(),
+      },
+      { suppressAuth: true }
+    );
+  } catch (e) {
+    // swallow
+  }
+}
+
+/**
+ * Apply a partial patch to a Goals row. Records progress history when
+ * currentValue changes. Returns { goal } on success or { error } on failure.
+ */
+async function performGoalUpdate(existing, updates, ctx) {
+  const userEmail = ctx && ctx.userEmail;
+  const goalLegacyId = Number(existing.legacyId);
+
+  if (
+    updates.scoringMethod &&
+    !['linear', 'threshold', 'binary'].includes(updates.scoringMethod)
+  ) {
+    return { error: 'Invalid scoringMethod. Must be: linear, threshold, or binary' };
+  }
+  if (updates.weight !== undefined && !isValidWeight(updates.weight)) {
+    return { error: 'Weight must be greater than 1 and less than 100' };
+  }
+
+  const patch = {};
+  for (const field of ALLOWED_FIELDS) {
+    if (updates[field] !== undefined) {
+      patch[field] = updates[field];
+    }
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return { error: 'No valid fields to update' };
+  }
+
+  // Build the full updated record. Wix update needs the existing _id, which is
+  // carried through by spreading the fetched row.
+  const updatedGoal = { ...existing, ...patch, updatedAt: nowIso() };
+  await wixData.update('Goals', updatedGoal, { suppressAuth: true });
+
+  if (updates.currentValue !== undefined) {
+    const histLegacyId = await nextLegacyId('GoalProgressHistory');
+    await wixData.insert(
+      'GoalProgressHistory',
+      {
+        legacyId: histLegacyId,
+        goalLegacyId,
+        initiativeLegacyId: Number(updatedGoal.initiativeLegacyId),
+        recordedValue: updatedGoal.currentValue,
+        targetValue: updatedGoal.targetValue,
+        score: computeGoalScore(updatedGoal),
+        recordedAt: nowIso(),
+      },
+      { suppressAuth: true }
+    );
+  }
+
+  const changes = {};
+  for (const field of ALLOWED_FIELDS) {
+    if (updates[field] !== undefined && updates[field] !== existing[field]) {
+      changes[field] = { from: existing[field], to: updates[field] };
+    }
+  }
+
+  await writeAudit({
+    event: 'goal.updated',
+    userEmail,
+    targetType: 'goal',
+    targetId: goalLegacyId,
+    payload: {
+      goalName: updatedGoal.goalName,
+      initiativeLegacyId: updatedGoal.initiativeLegacyId,
+      changes,
+    },
+  });
+
+  return { goal: updatedGoal };
+}
+
+// ---------------------------------------------------------------------------
+// Exported operations
+// ---------------------------------------------------------------------------
+
+/**
+ * GET — list conflicts, enriched with initiative name (looked up by legacyId,
+ * no joins). options: { pendingCount?: bool, status?: 'pending'|'all'|<status>, limit?: number }
+ * When pendingCount is truthy, returns only { pendingCount } for a nav badge.
+ */
+export async function listConflicts(options = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('conflicts.manage')) {
+    throw new Error('Forbidden: conflicts.manage');
+  }
+
+  if (options.pendingCount) {
+    const pendingCount = await wixData
+      .query('GoalEditConflicts')
+      .eq('status', 'pending')
+      .count({ suppressAuth: true });
+    return { pendingCount };
+  }
+
+  const status = options.status || 'pending';
+  const limit = Math.min(Number(options.limit) || 50, 200);
+
+  let q = wixData.query('GoalEditConflicts');
+  if (status !== 'all') {
+    q = q.eq('status', status);
+  }
+  const r = await q
+    .descending('createdAt')
+    .limit(limit)
+    .find({ suppressAuth: true });
+
+  // Related lookups by legacyId (no joins). Gather distinct initiative ids.
+  const initiativeIds = [
+    ...new Set(
+      r.items.map((c) => Number(c.initiativeLegacyId)).filter((n) => Number.isFinite(n))
+    ),
+  ];
+  const nameById = {};
+  await Promise.all(
+    initiativeIds.map(async (id) => {
+      const init = await findByLegacyId('Initiatives', id);
+      if (init) nameById[id] = init.initiativeName;
+    })
+  );
+
+  const conflicts = r.items.map((c) => ({
+    ...c,
+    initiativeName: nameById[Number(c.initiativeLegacyId)] || null,
+    // JSON columns are already objects; default to {} for null/undefined.
+    proposedPatch: c.proposedPatch || {},
+    serverSnapshot: c.serverSnapshot || {},
+  }));
+
+  return { conflicts };
+}
+
+/**
+ * Alias for the original GET handler name.
+ */
+export async function getConflicts(options = {}) {
+  return listConflicts(options);
+}
+
+/**
+ * PATCH — resolve a conflict by applying the proposed edits or rejecting them.
+ * params: { conflictLegacyId | conflict_id, action: 'apply' | 'reject' }
+ * Returns a plain object describing the outcome.
+ */
+export async function resolveConflict(params = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('conflicts.manage')) {
+    throw new Error('Forbidden: conflicts.manage');
+  }
+
+  const conflictId =
+    params.conflictLegacyId != null ? params.conflictLegacyId : params.conflict_id;
+  const action = params.action;
+
+  if (conflictId == null || !['apply', 'reject'].includes(action)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'conflictLegacyId and action ("apply" | "reject") are required',
+    };
+  }
+
+  const row = await findByLegacyId('GoalEditConflicts', conflictId);
+  if (!row) {
+    return { ok: false, status: 404, error: 'Conflict not found' };
+  }
+  if (row.status !== 'pending') {
+    return { ok: false, status: 409, error: 'Conflict already resolved' };
+  }
+
+  // Validate the stored payload before normalizing (matches original semantics).
+  if (!row.proposedPatch || typeof row.proposedPatch !== 'object') {
+    return { ok: false, status: 500, error: 'Invalid stored conflict payload' };
+  }
+  const proposedPatch = normalizePatch(row.proposedPatch);
+
+  // ----- reject -----
+  if (action === 'reject') {
+    await wixData.update(
+      'GoalEditConflicts',
+      {
+        ...row,
+        status: 'resolved',
+        resolution: 'rejected_proposal',
+        resolvedByEmail: access.email,
+        resolvedAt: nowIso(),
+      },
+      { suppressAuth: true }
+    );
+
+    await writeAudit({
+      event: 'goal.conflict_resolved',
+      userEmail: access.email,
+      targetType: 'goal_conflict',
+      targetId: conflictId,
+      payload: {
+        goalLegacyId: row.goalLegacyId,
+        resolution: 'rejected_proposal',
+        submitterEmail: row.submitterEmail,
+      },
+    });
+
+    return { ok: true, success: true, resolution: 'rejected_proposal' };
+  }
+
+  // ----- apply -----
+  const existing = await findByLegacyId('Goals', row.goalLegacyId);
+  if (!existing) {
+    // Goal gone: close the conflict without applying.
+    await wixData.update(
+      'GoalEditConflicts',
+      {
+        ...row,
+        status: 'resolved',
+        resolution: 'rejected_proposal',
+        resolvedByEmail: access.email,
+        resolvedAt: nowIso(),
+      },
+      { suppressAuth: true }
+    );
+    return {
+      ok: false,
+      status: 410,
+      error: 'Goal no longer exists; conflict closed without applying changes.',
+    };
+  }
+
+  const updateResult = await performGoalUpdate(existing, proposedPatch, {
+    userEmail: access.email,
+  });
+  if (updateResult.error) {
+    return { ok: false, status: 400, error: updateResult.error };
+  }
+
+  await wixData.update(
+    'GoalEditConflicts',
+    {
+      ...row,
+      status: 'resolved',
+      resolution: 'applied_proposal',
+      resolvedByEmail: access.email,
+      resolvedAt: nowIso(),
+    },
+    { suppressAuth: true }
+  );
+
+  await writeAudit({
+    event: 'goal.conflict_resolved',
+    userEmail: access.email,
+    targetType: 'goal_conflict',
+    targetId: conflictId,
+    payload: {
+      goalLegacyId: row.goalLegacyId,
+      resolution: 'applied_proposal',
+      submitterEmail: row.submitterEmail,
+      appliedFields: Object.keys(proposedPatch),
+    },
+  });
+
+  return {
+    ok: true,
+    success: true,
+    resolution: 'applied_proposal',
+    goalLegacyId: row.goalLegacyId,
+  };
+}
+
+/**
+ * POST — create a conflict record. The Next.js route exposed only GET + PATCH;
+ * conflicts were created elsewhere when an optimistic-concurrency check failed.
+ * This is a portable equivalent: persist a pending conflict for later review.
+ * params: {
+ *   initiativeLegacyId, goalLegacyId, expectedUpdatedAt, detectedServerUpdatedAt,
+ *   proposedPatch (object), serverSnapshot (object), submitterEmail?
+ * }
+ */
+export async function createConflict(params = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('conflicts.manage')) {
+    throw new Error('Forbidden: conflicts.manage');
+  }
+
+  if (params.goalLegacyId == null || params.initiativeLegacyId == null) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'goalLegacyId and initiativeLegacyId are required',
+    };
+  }
+
+  const legacyId = await nextLegacyId('GoalEditConflicts');
+  const record = {
+    legacyId,
+    goalLegacyId: Number(params.goalLegacyId),
+    initiativeLegacyId: Number(params.initiativeLegacyId),
+    status: 'pending',
+    resolution: null,
+    expectedUpdatedAt: params.expectedUpdatedAt || null,
+    detectedServerUpdatedAt: params.detectedServerUpdatedAt || null,
+    proposedPatch: normalizePatch(params.proposedPatch),
+    serverSnapshot: params.serverSnapshot || {},
+    submitterEmail: params.submitterEmail || access.email,
+    resolvedByEmail: null,
+    createdAt: nowIso(),
+    resolvedAt: null,
+  };
+
+  const inserted = await wixData.insert('GoalEditConflicts', record, {
+    suppressAuth: true,
+  });
+
+  await writeAudit({
+    event: 'goal.conflict_created',
+    userEmail: access.email,
+    targetType: 'goal_conflict',
+    targetId: legacyId,
+    payload: {
+      goalLegacyId: record.goalLegacyId,
+      initiativeLegacyId: record.initiativeLegacyId,
+      submitterEmail: record.submitterEmail,
+    },
+  });
+
+  return { ok: true, success: true, conflict: inserted };
+}
+
+/**
+ * PUT — update mutable fields of a pending conflict (e.g. revise the proposed
+ * patch before it is resolved). Not present in the original route but provided
+ * for completeness of the CRUD surface.
+ * params: { conflictLegacyId, proposedPatch?, serverSnapshot?, submitterEmail? }
+ */
+export async function updateConflict(params = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('conflicts.manage')) {
+    throw new Error('Forbidden: conflicts.manage');
+  }
+
+  if (params.conflictLegacyId == null) {
+    return { ok: false, status: 400, error: 'conflictLegacyId is required' };
+  }
+
+  const row = await findByLegacyId('GoalEditConflicts', params.conflictLegacyId);
+  if (!row) {
+    return { ok: false, status: 404, error: 'Conflict not found' };
+  }
+  if (row.status !== 'pending') {
+    return { ok: false, status: 409, error: 'Conflict already resolved' };
+  }
+
+  const updated = { ...row };
+  if (params.proposedPatch !== undefined) {
+    updated.proposedPatch = normalizePatch(params.proposedPatch);
+  }
+  if (params.serverSnapshot !== undefined) {
+    updated.serverSnapshot = params.serverSnapshot || {};
+  }
+  if (params.submitterEmail !== undefined) {
+    updated.submitterEmail = params.submitterEmail;
+  }
+
+  await wixData.update('GoalEditConflicts', updated, { suppressAuth: true });
+
+  await writeAudit({
+    event: 'goal.conflict_updated',
+    userEmail: access.email,
+    targetType: 'goal_conflict',
+    targetId: row.legacyId,
+    payload: { goalLegacyId: row.goalLegacyId },
+  });
+
+  return { ok: true, success: true, conflict: updated };
+}
+
+/**
+ * DELETE — remove a conflict record. Not present in the original route; provided
+ * for completeness. Hard-deletes by legacyId.
+ * params: { conflictLegacyId }
+ */
+export async function deleteConflict(params = {}) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('conflicts.manage')) {
+    throw new Error('Forbidden: conflicts.manage');
+  }
+
+  if (params.conflictLegacyId == null) {
+    return { ok: false, status: 400, error: 'conflictLegacyId is required' };
+  }
+
+  const row = await findByLegacyId('GoalEditConflicts', params.conflictLegacyId);
+  if (!row) {
+    return { ok: false, status: 404, error: 'Conflict not found' };
+  }
+
+  await wixData.remove('GoalEditConflicts', row._id, { suppressAuth: true });
+
+  await writeAudit({
+    event: 'goal.conflict_deleted',
+    userEmail: access.email,
+    targetType: 'goal_conflict',
+    targetId: row.legacyId,
+    payload: {
+      goalLegacyId: row.goalLegacyId,
+      status: row.status,
+    },
+  });
+
+  return { ok: true, success: true, deletedLegacyId: Number(params.conflictLegacyId) };
+}

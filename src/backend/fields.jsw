@@ -1,0 +1,352 @@
+import wixData from 'wix-data';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+
+const VALID_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multiselect', 'rating', 'json', 'yesno'];
+const VALID_SCOPES = ['common', 'initiative_specific', 'staff_only'];
+
+// ---------- helpers ----------
+
+async function nextLegacyId(collection) {
+  const r = await wixData.query(collection)
+    .descending('legacyId')
+    .limit(1)
+    .find({ suppressAuth: true });
+  const max = r.items.length > 0 && typeof r.items[0].legacyId === 'number'
+    ? r.items[0].legacyId
+    : 0;
+  return max + 1;
+}
+
+async function getFieldByLegacyId(legacyId) {
+  const r = await wixData.query('Fields')
+    .eq('legacyId', legacyId)
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+async function getFieldByKey(fieldKey) {
+  const r = await wixData.query('Fields')
+    .eq('fieldKey', fieldKey)
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+async function getInitiativeByLegacyId(legacyId) {
+  if (legacyId === null || legacyId === undefined) return null;
+  const r = await wixData.query('Initiatives')
+    .eq('legacyId', legacyId)
+    .limit(1)
+    .find({ suppressAuth: true });
+  return r.items[0] || null;
+}
+
+async function getOptionsForField(fieldLegacyId) {
+  const r = await wixData.query('FieldOptions')
+    .eq('fieldLegacyId', fieldLegacyId)
+    .ascending('displayOrder')
+    .limit(1000)
+    .find({ suppressAuth: true });
+  return r.items.map(o => ({
+    optionValue: o.optionValue,
+    displayLabel: o.displayLabel,
+    displayOrder: o.displayOrder,
+  }));
+}
+
+async function bestEffortAudit(entry) {
+  try {
+    const legacyId = await nextLegacyId('AuditLog');
+    await wixData.insert('AuditLog', {
+      legacyId,
+      event: entry.event,
+      userEmail: entry.userEmail || null,
+      targetType: entry.targetType || null,
+      targetId: entry.targetId || null,
+      reasonType: entry.reasonType || null,
+      reasonText: entry.reasonText || null,
+      payload: entry.payload || null,
+      createdAt: new Date().toISOString(),
+    }, { suppressAuth: true });
+  } catch (e) {
+    // best-effort only
+  }
+}
+
+function shapeField(field, initiativeName) {
+  return {
+    legacyId: field.legacyId,
+    fieldKey: field.fieldKey,
+    fieldLabel: field.fieldLabel,
+    fieldType: field.fieldType,
+    scope: field.scope,
+    initiativeLegacyId: field.initiativeLegacyId ?? null,
+    isFilterable: !!field.isFilterable,
+    isRequiredDefault: !!field.isRequiredDefault,
+    validationRules: field.validationRules ?? null,
+    initiativeName: initiativeName ?? null,
+  };
+}
+
+// ---------- GET ----------
+// Returns all fields grouped by scope, each enriched with its options and
+// owning initiative name. Requires 'forms.create'.
+export async function getFields() {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('forms.create')) throw new Error('Forbidden: forms.create');
+
+  const r = await wixData.query('Fields')
+    .ascending('scope')
+    .ascending('legacyId')
+    .limit(1000)
+    .find({ suppressAuth: true });
+
+  // Preload initiatives for name lookup (no SQL join; separate query keyed by legacyId).
+  const initR = await wixData.query('Initiatives')
+    .limit(1000)
+    .find({ suppressAuth: true });
+  const initByLegacyId = {};
+  for (const i of initR.items) initByLegacyId[i.legacyId] = i.initiativeName;
+
+  const enriched = [];
+  for (const field of r.items) {
+    const options = await getOptionsForField(field.legacyId);
+    const shaped = shapeField(field, initByLegacyId[field.initiativeLegacyId]);
+    shaped.fieldOptions = options;
+    enriched.push(shaped);
+  }
+
+  return {
+    common: enriched.filter(f => f.scope === 'common'),
+    initiative_specific: enriched.filter(f => f.scope === 'initiative_specific'),
+    staff_only: enriched.filter(f => f.scope === 'staff_only'),
+  };
+}
+
+// ---------- POST (create) ----------
+// body: { fieldKey, fieldLabel, fieldType, scope, initiativeLegacyId, options:[{value,label}], validationRules, isFilterable }
+export async function createField(body) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) throw new Error('Forbidden: initiatives.manage');
+
+  const {
+    fieldKey,
+    fieldLabel,
+    fieldType,
+    scope,
+    initiativeLegacyId,
+    options,
+    validationRules,
+    isFilterable,
+  } = body || {};
+
+  if (!fieldKey || !fieldLabel || !fieldType || !scope) {
+    throw new Error('Missing required fields: fieldKey, fieldLabel, fieldType, scope');
+  }
+  if (!VALID_TYPES.includes(fieldType)) {
+    throw new Error(`Invalid fieldType. Must be one of: ${VALID_TYPES.join(', ')}`);
+  }
+  if (!VALID_SCOPES.includes(scope)) {
+    throw new Error(`Invalid scope. Must be one of: ${VALID_SCOPES.join(', ')}`);
+  }
+  if (scope === 'initiative_specific' && (initiativeLegacyId === null || initiativeLegacyId === undefined)) {
+    throw new Error('initiativeLegacyId is required when scope is initiative_specific');
+  }
+
+  const existing = await getFieldByKey(fieldKey);
+  if (existing) {
+    throw new Error(`Field with key '${fieldKey}' already exists`);
+  }
+
+  const fieldLegacyId = await nextLegacyId('Fields');
+
+  await wixData.insert('Fields', {
+    legacyId: fieldLegacyId,
+    fieldKey,
+    fieldLabel,
+    fieldType,
+    scope,
+    initiativeLegacyId: initiativeLegacyId ?? null,
+    isFilterable: !!isFilterable,
+    isRequiredDefault: false,
+    validationRules: validationRules ?? null,
+  }, { suppressAuth: true });
+
+  // Insert options sequentially so each gets a unique sequential legacyId.
+  if (Array.isArray(options) && options.length > 0) {
+    let optLegacyId = await nextLegacyId('FieldOptions');
+    for (let idx = 0; idx < options.length; idx++) {
+      const opt = options[idx];
+      await wixData.insert('FieldOptions', {
+        legacyId: optLegacyId,
+        fieldLegacyId,
+        optionValue: opt.value,
+        displayLabel: opt.label ?? opt.value,
+        displayOrder: idx,
+      }, { suppressAuth: true });
+      optLegacyId++;
+    }
+  }
+
+  const created = await getFieldByLegacyId(fieldLegacyId);
+  const initiative = await getInitiativeByLegacyId(created.initiativeLegacyId);
+  const response = shapeField(created, initiative ? initiative.initiativeName : null);
+  response.fieldOptions = await getOptionsForField(fieldLegacyId);
+
+  await bestEffortAudit({
+    event: 'field.created',
+    userEmail: access.email,
+    targetType: 'field',
+    targetId: String(fieldLegacyId),
+    payload: { fieldKey, fieldLabel, fieldType, scope },
+  });
+
+  return response;
+}
+
+// ---------- PUT (update) ----------
+// fieldLegacyId: Number; body: partial { fieldLabel, fieldType, scope, initiativeLegacyId, isFilterable, validationRules, options }
+// If options is an array, ALL existing options are replaced.
+export async function updateField(fieldLegacyId, body) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) throw new Error('Forbidden: initiatives.manage');
+
+  const id = Number(fieldLegacyId);
+  if (!id || Number.isNaN(id)) {
+    throw new Error('Missing or invalid fieldLegacyId');
+  }
+
+  const existing = await getFieldByLegacyId(id);
+  if (!existing) {
+    throw new Error('Field not found');
+  }
+
+  const {
+    fieldLabel,
+    fieldType,
+    scope,
+    initiativeLegacyId,
+    isFilterable,
+    validationRules,
+    options,
+  } = body || {};
+
+  if (fieldType && !VALID_TYPES.includes(fieldType)) {
+    throw new Error(`Invalid fieldType. Must be one of: ${VALID_TYPES.join(', ')}`);
+  }
+  if (scope && !VALID_SCOPES.includes(scope)) {
+    throw new Error(`Invalid scope. Must be one of: ${VALID_SCOPES.join(', ')}`);
+  }
+
+  const effectiveScope = scope ?? existing.scope;
+  if (effectiveScope === 'initiative_specific' && initiativeLegacyId === null) {
+    throw new Error('initiativeLegacyId is required when scope is initiative_specific');
+  }
+
+  const updatedKeys = [];
+  const record = { ...existing };
+  if (fieldLabel !== undefined) { record.fieldLabel = fieldLabel; updatedKeys.push('fieldLabel'); }
+  if (fieldType !== undefined) { record.fieldType = fieldType; updatedKeys.push('fieldType'); }
+  if (scope !== undefined) { record.scope = scope; updatedKeys.push('scope'); }
+  if (initiativeLegacyId !== undefined) { record.initiativeLegacyId = initiativeLegacyId; updatedKeys.push('initiativeLegacyId'); }
+  if (isFilterable !== undefined) { record.isFilterable = !!isFilterable; updatedKeys.push('isFilterable'); }
+  if (validationRules !== undefined) { record.validationRules = validationRules; updatedKeys.push('validationRules'); }
+
+  if (updatedKeys.length > 0) {
+    await wixData.update('Fields', record, { suppressAuth: true });
+  }
+
+  if (Array.isArray(options)) {
+    // Delete existing options for this field.
+    const existingOpts = await wixData.query('FieldOptions')
+      .eq('fieldLegacyId', id)
+      .limit(1000)
+      .find({ suppressAuth: true });
+    for (const o of existingOpts.items) {
+      await wixData.remove('FieldOptions', o._id, { suppressAuth: true });
+    }
+    // Insert replacements.
+    let optLegacyId = await nextLegacyId('FieldOptions');
+    for (let idx = 0; idx < options.length; idx++) {
+      const opt = options[idx];
+      await wixData.insert('FieldOptions', {
+        legacyId: optLegacyId,
+        fieldLegacyId: id,
+        optionValue: opt.value,
+        displayLabel: opt.label ?? opt.value,
+        displayOrder: idx,
+      }, { suppressAuth: true });
+      optLegacyId++;
+    }
+  }
+
+  const updated = await getFieldByLegacyId(id);
+  const initiative = await getInitiativeByLegacyId(updated.initiativeLegacyId);
+  const response = shapeField(updated, initiative ? initiative.initiativeName : null);
+  response.fieldOptions = await getOptionsForField(id);
+
+  await bestEffortAudit({
+    event: 'field.updated',
+    userEmail: access.email,
+    targetType: 'field',
+    targetId: String(id),
+    payload: { updates: updatedKeys },
+  });
+
+  return response;
+}
+
+// ---------- PATCH ----------
+// The original route exposes no PATCH handler; alias to updateField for parity.
+export async function patchField(fieldLegacyId, body) {
+  return updateField(fieldLegacyId, body);
+}
+
+// ---------- DELETE ----------
+// Refuses deletion if the field is referenced by any FormFields row.
+export async function deleteField(fieldLegacyId) {
+  const access = await getCurrentAccess();
+  if (!access.permissions.includes('initiatives.manage')) throw new Error('Forbidden: initiatives.manage');
+
+  const id = Number(fieldLegacyId);
+  if (!id || Number.isNaN(id)) {
+    throw new Error('Missing or invalid fieldLegacyId');
+  }
+
+  const existing = await getFieldByLegacyId(id);
+  if (!existing) {
+    throw new Error('Field not found');
+  }
+
+  const usageCount = await wixData.query('FormFields')
+    .eq('fieldLegacyId', id)
+    .count({ suppressAuth: true });
+  if (usageCount > 0) {
+    const err = new Error('Field is in use');
+    err.usageCount = usageCount;
+    throw err;
+  }
+
+  // Remove the field record. (No FormFields reference exists at this point.)
+  await wixData.remove('Fields', existing._id, { suppressAuth: true });
+
+  // Clean up any orphaned options for this field.
+  const opts = await wixData.query('FieldOptions')
+    .eq('fieldLegacyId', id)
+    .limit(1000)
+    .find({ suppressAuth: true });
+  for (const o of opts.items) {
+    await wixData.remove('FieldOptions', o._id, { suppressAuth: true });
+  }
+
+  await bestEffortAudit({
+    event: 'field.deleted',
+    userEmail: access.email,
+    targetType: 'field',
+    targetId: String(id),
+    payload: { fieldKey: existing.fieldKey, fieldLabel: existing.fieldLabel },
+  });
+
+  return { success: true, fieldLegacyId: id };
+}
