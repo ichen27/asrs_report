@@ -1,0 +1,52 @@
+// Reports backend — ported from TM17 src/app/api/reports/*.
+// NOTE: the migrated Reports collection is currently empty (reports were never
+// populated in TM17); these functions return the correct shape so the UI works
+// the moment reports exist. Visual Data uses initiatives.getInitiativeReportData
+// for actual chart content.
+import wixData from 'wix-data';
+
+const OPTS = { suppressAuth: true };
+
+function toDto(r, initiativeName) {
+  return {
+    id: r.legacyId,
+    initiativeId: r.initiativeLegacyId == null ? null : Number(r.initiativeLegacyId),
+    initiativeName: initiativeName || null,
+    name: r.name || '',
+    description: r.description || '',
+    status: r.status || 'draft',
+    displayOrder: Number(r.displayOrder || 0),
+    createdAt: r.createdAt || null,
+    reportData: r.reportData || {},
+  };
+}
+
+async function initiativeNameMap() {
+  const res = await wixData.query('Initiatives').limit(100).find(OPTS);
+  const map = {};
+  for (const i of res.items) map[i.legacyId] = i.initiativeName || '';
+  return map;
+}
+
+// Published reports across all initiatives, ordered for public display.
+export async function listPublishedReports() {
+  const res = await wixData.query('Reports').limit(1000).find(OPTS);
+  const names = await initiativeNameMap();
+  const reports = res.items
+    .filter((r) => String(r.status || '').toLowerCase() === 'published')
+    .map((r) => toDto(r, names[r.initiativeLegacyId]))
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+  return { reports };
+}
+
+// Reports for a single initiative (published only by default).
+export async function listReportsByInitiative(legacyId, includeAll = false) {
+  const id = Number(legacyId);
+  const res = await wixData.query('Reports').eq('initiativeLegacyId', id).limit(1000).find(OPTS);
+  const names = await initiativeNameMap();
+  const reports = res.items
+    .filter((r) => includeAll || String(r.status || '').toLowerCase() === 'published')
+    .map((r) => toDto(r, names[id]))
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+  return { reports };
+}

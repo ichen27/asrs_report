@@ -1,0 +1,70 @@
+// Initiatives backend — ported from TM17 src/app/api/initiatives/*.
+// SQLite joins/subqueries are re-expressed as Wix Data queries (no joins).
+import wixData from 'wix-data';
+
+const OPTS = { suppressAuth: true };
+
+async function countSubmissions(initiativeLegacyId) {
+  try {
+    return await wixData.query('Submissions').eq('initiativeLegacyId', initiativeLegacyId).count(OPTS);
+  } catch (e) {
+    return 0;
+  }
+}
+
+// All initiatives with derived counts (dashboard / management views).
+export async function listInitiatives() {
+  const res = await wixData.query('Initiatives').limit(100).find(OPTS);
+  const initiatives = [];
+  for (const i of res.items) {
+    initiatives.push({
+      id: i.legacyId,
+      name: i.initiativeName || '',
+      description: i.description || '',
+      attributes: i.attributes || [],
+      summary: i.summaryJson || null,
+      chartData: i.chartDataJson || null,
+      submissionCount: await countSubmissions(i.legacyId),
+      createdAt: i.createdAt || null,
+      updatedAt: i.updatedAt || null,
+    });
+  }
+  return { initiatives };
+}
+
+// Lightweight list for the Visual Data dropdown: id + name only.
+export async function listInitiativeOptions() {
+  const res = await wixData.query('Initiatives').ascending('initiativeName').limit(100).find(OPTS);
+  return res.items.map((i) => ({ id: i.legacyId, name: i.initiativeName || `Initiative ${i.legacyId}` }));
+}
+
+// The data the Visual Data page renders for one initiative:
+// summary stats + chart data + enabled trends.
+export async function getInitiativeReportData(legacyId) {
+  const id = Number(legacyId);
+  const res = await wixData.query('Initiatives').eq('legacyId', id).find(OPTS);
+  const initiative = res.items[0];
+  if (!initiative) return null;
+
+  const trendsRes = await wixData.query('Trends').eq('initiativeLegacyId', id).limit(100).find(OPTS);
+  const trends = trendsRes.items
+    .filter((t) => t.enabledDisplay !== false)
+    .map((t) => ({
+      key: t.trendKey,
+      direction: t.direction || 'stable',
+      magnitude: t.magnitude || 0,
+      timePeriod: t.timePeriod || '',
+      description: t.description || '',
+      attributes: t.attributes || [],
+    }));
+
+  return {
+    id: initiative.legacyId,
+    name: initiative.initiativeName || '',
+    description: initiative.description || '',
+    summary: initiative.summaryJson || null,
+    chartData: initiative.chartDataJson || null,
+    submissionCount: await countSubmissions(id),
+    trends,
+  };
+}
