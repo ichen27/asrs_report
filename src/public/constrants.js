@@ -1,0 +1,1 @@
+export const PUBLIC_PERMISSIONS = ['reporting.view', 'surveys.take'];

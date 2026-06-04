@@ -1,0 +1,35 @@
+import wixData from 'wix-data';
+import { currentMember } from 'wix-members-backend';
+import { isStaffOrAdmin } from 'backend/access';
+
+const PROFILES = 'UserProfiles';
+
+async function getMyProfile() {
+  const member = await currentMember.getMember();
+  if (!member) return null;
+  const existing = await wemberId', member._id).find({ suppressAuth: true });
+  if (existing.items.lengt
+  const email = (member.loginEmail || '').toLowerCase();
+  const byEmail = email ? ).eq('email', email).find({suppressAuth: true }) : { items: [] };
+  if (byEmail.items.length
+    const p = byEmail.items[0];
+    p.memberId = member._i
+    return wixData.update(PROFILES, p, { suppressAuth: true });
+  }
+  return wixData.insert(PROFILES, { memberId: member._id, email, role: 'public' },
+{ suppressAuth: true });
+}
+
+async function resolvePermissions(role) {
+  if (!role) return [];
+  const res = await wixData.query('RolePermissions').eq('role',
+role).limit(50).find({ sup
+  return res.items.map((i) => i.permissionKey);
+}
+
+export async function getC
+  const profile = await getMyProfile();
+  if (!profile) return { risStaffOrAdmin: false };
+  const permissions = await resolvePermissions(profile.role);
+  return { role: profile.rdmin:isStaffOrAdmin(permissions) };
+}
