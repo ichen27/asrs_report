@@ -5,7 +5,13 @@ import { isStaffOrAdmin } from 'backend/access';
 const PROFILES = 'UserProfiles';
 
 async function getMyProfile() {
-  const member = await currentMember.getMember();
+  let member = null;
+  try {
+    member = await currentMember.getMember();
+  } catch (e) {
+    // No member context (e.g. anonymous / backend http-function) — treat as logged-out.
+    member = null;
+  }
   if (!member) return null;
 
   const existing = await wixData.query(PROFILES).eq('memberId', member._id).find({ suppressAuth: true });
