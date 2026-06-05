@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { assertPermission } from 'backend/authorization';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -50,6 +51,7 @@ async function findByLegacyId(legacyId) {
 // ---------------------------------------------------------------------------
 
 export async function listTrends(initiativeLegacyId) {
+    assertPermission(await getCurrentAccess(), 'reporting.view');
     const r = await wixData.query('Trends')
         .eq('initiativeLegacyId', Number(initiativeLegacyId))
         .eq('enabledDisplay', true)
@@ -60,6 +62,7 @@ export async function listTrends(initiativeLegacyId) {
 
 // READ — list ALL trends for an initiative regardless of display flag
 export async function listAllTrends(initiativeLegacyId) {
+    assertPermission(await getCurrentAccess(), 'reports.create');
     const r = await wixData.query('Trends')
         .eq('initiativeLegacyId', Number(initiativeLegacyId))
         .limit(1000)
@@ -69,6 +72,7 @@ export async function listAllTrends(initiativeLegacyId) {
 
 // READ — single trend by its legacyId
 export async function getTrend(legacyId) {
+    assertPermission(await getCurrentAccess(), 'reports.create');
     const row = await findByLegacyId(legacyId);
     if (!row) throw new Error('Trend not found');
     return mapTrend(row);
@@ -80,9 +84,7 @@ export async function getTrend(legacyId) {
 
 export async function createTrend(data) {
     const access = await getCurrentAccess();
-    if (!access.permissions.includes('reporting.view')) {
-        throw new Error('Forbidden: reporting.view');
-    }
+    assertPermission(access, 'reports.create');
 
     const legacyId = await nextLegacyId();
     const record = {
@@ -105,9 +107,7 @@ export async function createTrend(data) {
 
 export async function updateTrend(legacyId, patch) {
     const access = await getCurrentAccess();
-    if (!access.permissions.includes('reporting.view')) {
-        throw new Error('Forbidden: reporting.view');
-    }
+    assertPermission(access, 'reports.create');
 
     const row = await findByLegacyId(legacyId);
     if (!row) throw new Error('Trend not found');
@@ -131,9 +131,7 @@ export async function updateTrend(legacyId, patch) {
 
 export async function deleteTrend(legacyId) {
     const access = await getCurrentAccess();
-    if (!access.permissions.includes('reporting.view')) {
-        throw new Error('Forbidden: reporting.view');
-    }
+    assertPermission(access, 'reports.create');
 
     const row = await findByLegacyId(legacyId);
     if (!row) throw new Error('Trend not found');

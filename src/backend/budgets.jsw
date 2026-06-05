@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { assertPermission } from 'backend/authorization';
 import { mergeForUpdate } from 'backend/data-write';
 
 /* ------------------------------------------------------------------ *
@@ -86,6 +87,7 @@ async function buildInitiativeNameMap(initiativeLegacyIds) {
  * Read-only (no permission gate).
  */
 export async function getBudgetDrilldown(initiativeId) {
+  assertPermission(await getCurrentAccess(), 'performance.view');
   const id = Number(initiativeId);
 
   const budgetsRes = await wixData.query('InitiativeBudgets')
@@ -165,6 +167,7 @@ export async function getBudgetDrilldown(initiativeId) {
  * Read-only (no permission gate).
  */
 export async function getBudgetPerformance({ fiscalYear, department } = {}) {
+  assertPermission(await getCurrentAccess(), 'performance.view');
   // All budgets (optionally filtered)
   let budgetQuery = wixData.query('InitiativeBudgets').limit(1000);
   if (fiscalYear) budgetQuery = budgetQuery.eq('fiscalYear', Number(fiscalYear));
@@ -261,6 +264,7 @@ export async function getBudgetPerformance({ fiscalYear, department } = {}) {
  * Read-only (no permission gate).
  */
 export async function listBudgets({ initiativeId, fiscalYear, department } = {}) {
+  assertPermission(await getCurrentAccess(), 'budgets.manage');
   const initId = parsePositiveInteger(initiativeId);
   const fy = parsePositiveInteger(fiscalYear);
   const dept = String(department || '').trim();
@@ -296,6 +300,7 @@ export async function listBudgets({ initiativeId, fiscalYear, department } = {})
  * Read-only (no permission gate).
  */
 export async function getBudgetHistory(budgetId) {
+  assertPermission(await getCurrentAccess(), 'budgets.manage');
   const id = parsePositiveInteger(budgetId);
   if (!id) return { success: true, history: [] };
 

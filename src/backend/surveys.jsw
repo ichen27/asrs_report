@@ -630,7 +630,7 @@ export async function createDistribution(body) {
  * Requires surveys.take.
  */
 export async function listDistributions() {
-  await requirePermission('surveys.take');
+  await requirePermission('surveys.distribute');
 
   const res = await wixData.query('SurveyDistributions')
     .descending('createdAt')
