@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { mergeForUpdate } from 'backend/data-write';
 
 /* ------------------------------------------------------------------ *
  * Helpers
@@ -448,9 +449,7 @@ export async function updateBudget(body = {}) {
 
   const now = new Date().toISOString();
 
-  const updated = await wixData.update('InitiativeBudgets', {
-    _id: existing._id,
-    legacyId: existing.legacyId,
+  const updated = await wixData.update('InitiativeBudgets', mergeForUpdate(existing, {
     initiativeLegacyId: initiativeId,
     fiscalYear,
     department,
@@ -458,14 +457,8 @@ export async function updateBudget(body = {}) {
     equipment,
     operations,
     travel,
-    // preserve spent values + createdAt
-    personnelSpent: existing.personnelSpent || 0,
-    equipmentSpent: existing.equipmentSpent || 0,
-    operationsSpent: existing.operationsSpent || 0,
-    travelSpent: existing.travelSpent || 0,
-    createdAt: existing.createdAt,
     updatedAt: now,
-  }, { suppressAuth: true });
+  }), { suppressAuth: true });
 
   const historyLegacyId = await nextLegacyId('BudgetHistory');
   await wixData.insert('BudgetHistory', {

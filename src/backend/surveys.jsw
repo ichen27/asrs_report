@@ -15,6 +15,7 @@
 import wixData from 'wix-data';
 import { getSecret } from 'wix-secrets-backend';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { mergeForUpdate } from 'backend/data-write';
 
 /* ============================ helpers ============================ */
 
@@ -375,10 +376,9 @@ export async function submitSurvey(body) {
       .find({ suppressAuth: true });
     const active = distRes.items.find((d) => today >= d.startDate && today <= d.endDate);
     if (active) {
-      await wixData.update('SurveyDistributions', {
-        _id: active._id,
+      await wixData.update('SurveyDistributions', mergeForUpdate(active, {
         responseCount: (active.responseCount || 0) + 1,
-      }, { suppressAuth: true });
+      }), { suppressAuth: true });
     }
   }
 
@@ -648,10 +648,9 @@ export async function listDistributions() {
       else computedStatus = 'pending';
 
       if (computedStatus !== row.status) {
-        await wixData.update('SurveyDistributions', {
-          _id: row._id,
+        await wixData.update('SurveyDistributions', mergeForUpdate(row, {
           status: computedStatus,
-        }, { suppressAuth: true });
+        }), { suppressAuth: true });
       }
     }
 
@@ -949,14 +948,14 @@ export async function updateTemplate(templateId, body) {
 
   body = body || {};
   const now = new Date().toISOString();
-  const patch = { _id: existing._id, updatedAt: now };
+  const patch = { updatedAt: now };
 
   if (body.title !== undefined) patch.formName = String(body.title).trim();
   if (body.description !== undefined) patch.description = String(body.description).trim();
   if (body.published !== undefined) patch.isPublished = !!body.published;
   if (body.status !== undefined) patch.isPublished = body.status === 'active';
 
-  await wixData.update('Forms', patch, { suppressAuth: true });
+  await wixData.update('Forms', mergeForUpdate(existing, patch), { suppressAuth: true });
 
   await logAudit({
     event: 'survey.updated',

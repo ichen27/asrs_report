@@ -1,5 +1,7 @@
 import wixData from 'wix-data';
-import { getCurrentAccess, logAudit } from 'backend/asrs.jsw';
+import { getCurrentAccess } from 'backend/asrs.jsw';
+import { logAudit } from 'backend/audit';
+import { mergeForUpdate } from 'backend/data-write';
 
 // ---------- helpers ----------
 
@@ -243,17 +245,14 @@ export async function updateInitiative(id, body = {}) {
   }
 
   const now = new Date().toISOString();
-  const updated = await wixData.update('Initiatives', {
-    _id: existing._id,
-    legacyId: existing.legacyId,
+  const updated = await wixData.update('Initiatives', mergeForUpdate(existing, {
     initiativeName: name,
     description,
     attributes,
     questions,
     settings,
-    createdAt: existing.createdAt,
     updatedAt: now,
-  }, { suppressAuth: true });
+  }), { suppressAuth: true });
 
   await logAudit({
     event: 'initiative.updated',

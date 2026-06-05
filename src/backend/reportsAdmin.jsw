@@ -22,6 +22,7 @@
 import wixData from 'wix-data';
 import { getSecret } from 'wix-secrets-backend';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { mergeForUpdate } from 'backend/data-write';
 
 /* ------------------------------------------------------------------ *
  * helpers
@@ -136,16 +137,13 @@ async function startGenerationLog(payload) {
 
 async function finishGenerationLog(logRecord, result) {
   if (!logRecord) return;
-  await wixData.update('ReportGenerationLogs', {
-    _id: logRecord._id,
-    legacyId: logRecord.legacyId,
-    initiativeLegacyId: logRecord.initiativeLegacyId,
+  await wixData.update('ReportGenerationLogs', mergeForUpdate(logRecord, {
     status: result.status,
     reportLegacyId: result.reportId || null,
     durationMs: result.durationMs || 0,
     outputRows: result.outputRows || 0,
     errorMessage: result.errorMessage || null,
-  }, { suppressAuth: true });
+  }), { suppressAuth: true });
 }
 
 /* ------------------------------------------------------------------ *
@@ -643,10 +641,7 @@ export async function createReport(body = {}) {
 
     // finish generation log (+ AI columns)
     if (logRecord) {
-      await wixData.update('ReportGenerationLogs', {
-        _id: logRecord._id,
-        legacyId: logRecord.legacyId,
-        initiativeLegacyId: logRecord.initiativeLegacyId,
+      await wixData.update('ReportGenerationLogs', mergeForUpdate(logRecord, {
         status: 'completed',
         reportLegacyId: legacyId,
         durationMs: Date.now() - startedAt,
@@ -654,7 +649,7 @@ export async function createReport(body = {}) {
         errorMessage: null,
         aiStatus: aiStatus,
         aiDurationMs: aiDurationMs,
-      }, { suppressAuth: true });
+      }), { suppressAuth: true });
     }
 
     // audit
