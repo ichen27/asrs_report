@@ -113,7 +113,9 @@ will remain incomplete until these elements are added and connected.
 - Sandbox audit:
 - Live audit:
 - Backup directory:
-- Preview result:
+- Preview result: 2026-06-05 local preview compiled and loaded the homepage and
+  `/visualdata` branch revision without page exceptions. Existing Editor page
+  does not yet contain the required Visual Data or master-page element IDs.
 - Approved by:
 - Published SHA:
 - Production smoke result:
