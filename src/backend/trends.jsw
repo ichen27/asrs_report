@@ -1,6 +1,7 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
 import { assertPermission } from 'backend/authorization';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -23,17 +24,6 @@ function mapTrend(row) {
         enabledCalc: !!row.enabledCalc,
         description: row.description,
     };
-}
-
-async function nextLegacyId() {
-    const r = await wixData.query('Trends')
-        .descending('legacyId')
-        .limit(1)
-        .find({ suppressAuth: true });
-    const max = r.items.length && typeof r.items[0].legacyId === 'number'
-        ? r.items[0].legacyId
-        : 0;
-    return max + 1;
 }
 
 async function findByLegacyId(legacyId) {
@@ -86,7 +76,7 @@ export async function createTrend(data) {
     const access = await getCurrentAccess();
     assertPermission(access, 'reports.create');
 
-    const legacyId = await nextLegacyId();
+    const legacyId = await allocateLegacyId('Trends');
     const record = {
         legacyId,
         initiativeLegacyId: data.initiativeLegacyId != null ? Number(data.initiativeLegacyId) : null,

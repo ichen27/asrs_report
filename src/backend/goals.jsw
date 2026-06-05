@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 // ── Constants ────────────────────────────────────────────────────────────
 const ALLOWED_FIELDS = [
@@ -76,19 +77,10 @@ async function findByLegacyId(collection, legacyId) {
   return r.items[0];
 }
 
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
-  return max + 1;
-}
-
 async function logAudit(opts) {
   const { event, userEmail, targetType, targetId, payload } = opts || {};
   try {
-    const legacyId = await nextLegacyId('AuditLog');
+    const legacyId = await allocateLegacyId('AuditLog');
     await wixData.insert('AuditLog', {
       legacyId,
       event,
@@ -107,7 +99,7 @@ async function logAudit(opts) {
 
 // Record a progress-history snapshot for a goal.
 async function recordProgressSnapshot(goal) {
-  const legacyId = await nextLegacyId('GoalProgressHistory');
+  const legacyId = await allocateLegacyId('GoalProgressHistory');
   await wixData.insert('GoalProgressHistory', {
     legacyId,
     goalLegacyId: Number(goal.legacyId),
@@ -256,7 +248,7 @@ export async function createGoal(body) {
     return { error: 'Initiative not found' };
   }
 
-  const legacyId = await nextLegacyId('Goals');
+  const legacyId = await allocateLegacyId('Goals');
   const now = new Date().toISOString();
   const record = {
     legacyId,
@@ -343,7 +335,7 @@ export async function updateGoal(body) {
     for (const field of ALLOWED_FIELDS) serverSnapshot[field] = existing[field];
     serverSnapshot.updatedAt = existing.updatedAt;
 
-    const conflictLegacyId = await nextLegacyId('GoalEditConflicts');
+    const conflictLegacyId = await allocateLegacyId('GoalEditConflicts');
     await wixData.insert('GoalEditConflicts', {
       legacyId: conflictLegacyId,
       goalLegacyId: Number(goal_id),

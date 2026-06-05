@@ -166,6 +166,11 @@ export function createWixDataMock(seed = {}) {
     async insert(collection, item) {
       const inserted = clone(item);
       if (!inserted._id) inserted._id = `mock-${++sequence}`;
+      if (collectionItems(collection).some((existing) => existing._id === inserted._id)) {
+        const error = new Error(`Duplicate _id: ${inserted._id}`);
+        error.code = 'DUPLICATE_ID';
+        throw error;
+      }
       collectionItems(collection).push(inserted);
       return clone(inserted);
     },

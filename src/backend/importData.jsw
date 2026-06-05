@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 /**
  * importData.jsw — Velo classic backend module.
@@ -186,12 +187,6 @@ async function bestEffortAudit(entry) {
   } catch (e) {
     // best-effort: swallow
   }
-}
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId').limit(1).find({ suppressAuth: true });
-  return r.items.length ? Number(r.items[0].legacyId || 0) + 1 : 1;
 }
 
 // Minimal CSV parser (header row, RFC-4180-ish quoting). Returns array of objects.
@@ -429,8 +424,6 @@ async function insertRows(table, schema, validRows, conflictMode) {
     }
   }
 
-  let nextId = await nextLegacyId(collection);
-
   for (let i = 0; i < validRows.length; i++) {
     const rec = toVeloRecord(table, validRows[i]);
     const uniqueVal = uniqueField ? rec[uniqueField] : undefined;
@@ -457,7 +450,7 @@ async function insertRows(table, schema, validRows, conflictMode) {
 
       // fresh insert
       if (rec.legacyId === undefined || rec.legacyId === null) {
-        rec.legacyId = nextId++;
+        rec.legacyId = await allocateLegacyId(collection);
       }
       const inserted = await wixData.insert(collection, rec, { suppressAuth: true });
       if (uniqueField && existingByUnique && uniqueVal !== undefined && uniqueVal !== null) {

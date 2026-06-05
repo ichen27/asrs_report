@@ -2,6 +2,7 @@ import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
 import { assertPermission } from 'backend/authorization';
 import { mergeForUpdate } from 'backend/data-write';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 /* ------------------------------------------------------------------ *
  * Helpers
@@ -17,17 +18,6 @@ function parsePositiveInteger(value) {
   if (!Number.isFinite(parsed) || Number.isNaN(parsed)) return null;
   const integer = Math.trunc(parsed);
   return integer > 0 ? integer : null;
-}
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const max = r.items.length && Number.isFinite(Number(r.items[0].legacyId))
-    ? Number(r.items[0].legacyId)
-    : 0;
-  return max + 1;
 }
 
 async function getInitiativeByLegacyId(legacyId) {
@@ -377,7 +367,7 @@ export async function createBudget(body = {}) {
   }
 
   const now = new Date().toISOString();
-  const budgetLegacyId = await nextLegacyId('InitiativeBudgets');
+  const budgetLegacyId = await allocateLegacyId('InitiativeBudgets');
 
   const inserted = await wixData.insert('InitiativeBudgets', {
     legacyId: budgetLegacyId,
@@ -396,7 +386,7 @@ export async function createBudget(body = {}) {
     updatedAt: now,
   }, { suppressAuth: true });
 
-  const historyLegacyId = await nextLegacyId('BudgetHistory');
+  const historyLegacyId = await allocateLegacyId('BudgetHistory');
   await wixData.insert('BudgetHistory', {
     legacyId: historyLegacyId,
     budgetLegacyId,
@@ -465,7 +455,7 @@ export async function updateBudget(body = {}) {
     updatedAt: now,
   }), { suppressAuth: true });
 
-  const historyLegacyId = await nextLegacyId('BudgetHistory');
+  const historyLegacyId = await allocateLegacyId('BudgetHistory');
   await wixData.insert('BudgetHistory', {
     legacyId: historyLegacyId,
     budgetLegacyId: budgetId,

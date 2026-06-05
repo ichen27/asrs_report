@@ -16,6 +16,8 @@ import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
 import { mergeForUpdate } from 'backend/data-write';
 import { getOpenAiKey } from 'backend/settings';
+import { allocateLegacyId } from 'backend/legacy-id';
+import { deleteTemplateRecords } from 'backend/cascade-delete';
 
 /* ============================ helpers ============================ */
 
@@ -43,16 +45,6 @@ function accessEmail(access) {
   return access.email || (access.user && access.user.email) || null;
 }
 
-// max(legacyId)+1 for a collection
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const top = r.items[0];
-  return (top && typeof top.legacyId === 'number' ? top.legacyId : 0) + 1;
-}
-
 async function byLegacyId(collection, legacyId) {
   const r = await wixData.query(collection)
     .eq('legacyId', Number(legacyId))
@@ -63,7 +55,7 @@ async function byLegacyId(collection, legacyId) {
 
 async function logAudit(entry) {
   try {
-    const legacyId = await nextLegacyId('AuditLog');
+    const legacyId = await allocateLegacyId('AuditLog');
     await wixData.insert('AuditLog', {
       legacyId,
       event: entry.event,
@@ -347,7 +339,7 @@ export async function submitSurvey(body) {
   }
 
   // Insert survey (LegacySurveys) + report (Reports).
-  const surveyLegacyId = await nextLegacyId('LegacySurveys');
+  const surveyLegacyId = await allocateLegacyId('LegacySurveys');
   const nowIso = new Date().toISOString();
   const savedSurvey = await wixData.insert('LegacySurveys', {
     legacyId: surveyLegacyId,
@@ -357,7 +349,7 @@ export async function submitSurvey(body) {
     submittedAt: nowIso,
   }, { suppressAuth: true });
 
-  const reportLegacyId = await nextLegacyId('Reports');
+  const reportLegacyId = await allocateLegacyId('Reports');
   await wixData.insert('Reports', {
     legacyId: reportLegacyId,
     surveyLegacyId: surveyLegacyId,
@@ -387,7 +379,7 @@ export async function submitSurvey(body) {
       const formRow = await byLegacyId('Forms', effectiveTemplateId);
       const answers = (cleaned.responses && cleaned.responses.templateAnswers) || null;
       if (formRow && answers && Object.keys(answers).length > 0) {
-        const submissionLegacyId = await nextLegacyId('Submissions');
+        const submissionLegacyId = await allocateLegacyId('Submissions');
         await wixData.insert('Submissions', {
           legacyId: submissionLegacyId,
           initiativeLegacyId: formRow.initiativeLegacyId || 1,
@@ -396,13 +388,12 @@ export async function submitSurvey(body) {
           submittedAt: nowIso,
         }, { suppressAuth: true });
 
-        let valLegacyId = await nextLegacyId('SubmissionValues');
         for (const [fieldKey, rawVal] of Object.entries(answers)) {
           const fieldId = Number(fieldKey);
           if (!fieldId) continue;
 
           const rec = {
-            legacyId: valLegacyId++,
+            legacyId: await allocateLegacyId('SubmissionValues'),
             submissionLegacyId: submissionLegacyId,
             fieldLegacyId: fieldId,
             valueText: null,
@@ -587,7 +578,7 @@ export async function createDistribution(body) {
   let status = 'pending';
   if (start_date <= todayStr && end_date >= todayStr) status = 'active';
 
-  const legacyId = await nextLegacyId('SurveyDistributions');
+  const legacyId = await allocateLegacyId('SurveyDistributions');
   const nowIso = new Date().toISOString();
   await wixData.insert('SurveyDistributions', {
     legacyId,
@@ -717,7 +708,7 @@ export async function createTemplate(body) {
 
   const now = new Date().toISOString();
 
-  const formLegacyId = await nextLegacyId('Forms');
+  const formLegacyId = await allocateLegacyId('Forms');
   await wixData.insert('Forms', {
     legacyId: formLegacyId,
     initiativeLegacyId: effectiveInitiativeId,
@@ -728,10 +719,6 @@ export async function createTemplate(body) {
     updatedByUserLegacyId: null,
     isPublished: true,
   }, { suppressAuth: true });
-
-  let fieldSeq = await nextLegacyId('Fields');
-  let formFieldSeq = await nextLegacyId('FormFields');
-  let optionSeq = await nextLegacyId('FieldOptions');
 
   let displayOrder = 0;
   const questionObjs = [];
@@ -765,7 +752,7 @@ export async function createTemplate(body) {
       if (existingField) fieldLegacyId = existingField.legacyId;
     }
     if (!fieldLegacyId) {
-      fieldLegacyId = fieldSeq++;
+      fieldLegacyId = await allocateLegacyId('Fields');
       await wixData.insert('Fields', {
         legacyId: fieldLegacyId,
         fieldKey,
@@ -782,7 +769,7 @@ export async function createTemplate(body) {
         for (let idx = 0; idx < textObj.options.length; idx++) {
           const opt = textObj.options[idx];
           await wixData.insert('FieldOptions', {
-            legacyId: optionSeq++,
+            legacyId: await allocateLegacyId('FieldOptions'),
             fieldLegacyId,
             optionValue: opt,
             displayLabel: opt,
@@ -794,7 +781,7 @@ export async function createTemplate(body) {
         for (let idx = 0; idx < textObj.subQuestions.length; idx++) {
           const sub = textObj.subQuestions[idx];
           await wixData.insert('FieldOptions', {
-            legacyId: optionSeq++,
+            legacyId: await allocateLegacyId('FieldOptions'),
             fieldLegacyId,
             optionValue: sub,
             displayLabel: sub,
@@ -805,7 +792,7 @@ export async function createTemplate(body) {
     }
 
     await wixData.insert('FormFields', {
-      legacyId: formFieldSeq++,
+      legacyId: await allocateLegacyId('FormFields'),
       formLegacyId,
       fieldLegacyId,
       displayOrder,
@@ -873,14 +860,7 @@ export async function deleteTemplate(templateId) {
     }
   }
 
-  // Delete distributions for this template
-  const dists = await wixData.query('SurveyDistributions')
-    .eq('surveyTemplateId', String(id))
-    .limit(1000)
-    .find({ suppressAuth: true });
-  for (const d of dists.items) await wixData.remove('SurveyDistributions', d._id, { suppressAuth: true });
-
-  if (form) await wixData.remove('Forms', form._id, { suppressAuth: true });
+  await deleteTemplateRecords(wixData, id);
 
   await logAudit({
     event: 'survey.deleted',
@@ -1001,21 +981,7 @@ export async function deleteTemplateById(templateId) {
     }
   }
 
-  // Submissions for this form
-  const subs = await wixData.query('Submissions')
-    .eq('formLegacyId', id)
-    .limit(1000)
-    .find({ suppressAuth: true });
-  for (const sub of subs.items) await wixData.remove('Submissions', sub._id, { suppressAuth: true });
-
-  // Distributions for this template
-  const dists = await wixData.query('SurveyDistributions')
-    .eq('surveyTemplateId', String(id))
-    .limit(1000)
-    .find({ suppressAuth: true });
-  for (const d of dists.items) await wixData.remove('SurveyDistributions', d._id, { suppressAuth: true });
-
-  if (form) await wixData.remove('Forms', form._id, { suppressAuth: true });
+  await deleteTemplateRecords(wixData, id);
 
   await logAudit({
     event: 'survey.deleted',

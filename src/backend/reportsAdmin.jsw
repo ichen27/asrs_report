@@ -24,6 +24,7 @@ import { getCurrentAccess } from 'backend/asrs.jsw';
 import { mergeForUpdate } from 'backend/data-write';
 import { getOpenAiKey } from 'backend/settings';
 import { loadReportRows } from 'backend/report-data';
+import { allocateLegacyId } from 'backend/legacy-id';
 import {
   computeTrendData,
   processReportData,
@@ -58,15 +59,6 @@ async function requirePermission(key) {
     throw new Error('Forbidden: ' + key);
   }
   return access;
-}
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const top = r.items[0];
-  return (top && typeof top.legacyId === 'number' ? top.legacyId : 0) + 1;
 }
 
 async function findByLegacyId(collection, legacyId) {
@@ -125,7 +117,7 @@ function toReportDto(row, initiativeName) {
  * ------------------------------------------------------------------ */
 
 async function startGenerationLog(payload) {
-  const legacyId = await nextLegacyId('ReportGenerationLogs');
+  const legacyId = await allocateLegacyId('ReportGenerationLogs');
   const inserted = await wixData.insert('ReportGenerationLogs', {
     legacyId,
     initiativeLegacyId: payload.initiativeId,
@@ -426,7 +418,7 @@ async function generateReportInsights(data) {
  * ------------------------------------------------------------------ */
 async function writeAudit(entry) {
   try {
-    const legacyId = await nextLegacyId('AuditLog');
+    const legacyId = await allocateLegacyId('AuditLog');
     await wixData.insert('AuditLog', {
       legacyId,
       event: entry.event,
@@ -627,7 +619,7 @@ export async function createReport(body = {}) {
       snapshot.results.truncated = true;
     }
 
-    const legacyId = await nextLegacyId('Reports');
+    const legacyId = await allocateLegacyId('Reports');
     const inserted = await wixData.insert('Reports', {
       legacyId,
       initiativeLegacyId,

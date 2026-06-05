@@ -12,6 +12,7 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
 import { getOpenAiStatus } from 'backend/settings';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 const SYSTEM_ROLES = ['admin', 'staff', 'public'];
 const MAX_CATEGORIES = 7;
@@ -51,16 +52,6 @@ async function findByLegacyId(collection, legacyId) {
   return r.items[0] || null;
 }
 
-async function nextLegacyId(collection) {
-  const r = await wixData
-    .query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find(SUPPRESS);
-  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
-  return max + 1;
-}
-
 function nowIso() {
   return new Date().toISOString();
 }
@@ -68,7 +59,7 @@ function nowIso() {
 // Mirror of the old logAudit() helper. Non-fatal: never throws.
 async function logAudit({ event, userEmail, targetType, targetId, reasonType, reasonText, payload }) {
   try {
-    const legacyId = await nextLegacyId('AuditLog');
+    const legacyId = await allocateLegacyId('AuditLog');
     await wixData.insert(
       'AuditLog',
       {
@@ -182,7 +173,7 @@ export async function createRole({ name, permissions } = {}) {
         .limit(1)
         .find(SUPPRESS);
       if (!perm.items.length) continue;
-      const legacyId = await nextLegacyId('RolePermissions');
+      const legacyId = await allocateLegacyId('RolePermissions');
       await wixData.insert(
         'RolePermissions',
         { legacyId, role: normalizedName, permissionKey: key },
@@ -270,7 +261,7 @@ export async function updateRole({ role, permissions, name } = {}) {
     for (const key of permissions) {
       const perm = await wixData.query('Permissions').eq('key', key).limit(1).find(SUPPRESS);
       if (!perm.items.length) continue;
-      const legacyId = await nextLegacyId('RolePermissions');
+      const legacyId = await allocateLegacyId('RolePermissions');
       await wixData.insert(
         'RolePermissions',
         { legacyId, role: effectiveRole, permissionKey: key },
@@ -540,7 +531,7 @@ export async function createUser(body = {}) {
     throw new Error('A user with this email already exists');
   }
 
-  const legacyId = await nextLegacyId('UserProfiles');
+  const legacyId = await allocateLegacyId('UserProfiles');
   const inserted = await wixData.insert(
     'UserProfiles',
     {
@@ -852,7 +843,7 @@ export async function createCategory(body = {}) {
     throw new Error('Category with this name already exists');
   }
 
-  const legacyId = await nextLegacyId('Categories');
+  const legacyId = await allocateLegacyId('Categories');
   const ts = nowIso();
   const newCategory = await wixData.insert(
     'Categories',
@@ -951,7 +942,7 @@ export async function linkInitiativeCategory({ initiativeLegacyId, categoryLegac
     throw new Error('Initiative is already assigned to this category');
   }
 
-  const legacyId = await nextLegacyId('InitiativeCategories');
+  const legacyId = await allocateLegacyId('InitiativeCategories');
   const inserted = await wixData.insert(
     'InitiativeCategories',
     {

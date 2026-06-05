@@ -1,18 +1,11 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
 import { logAudit } from 'backend/audit';
+import { deleteInitiativeRecords } from 'backend/cascade-delete';
 import { mergeForUpdate } from 'backend/data-write';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 // ---------- helpers ----------
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
-  return max + 1;
-}
 
 async function getInitiativeByLegacyId(initiativeLegacyId) {
   const r = await wixData.query('Initiatives')
@@ -181,7 +174,7 @@ export async function createInitiative(body = {}) {
   }
 
   const now = new Date().toISOString();
-  const legacyId = await nextLegacyId('Initiatives');
+  const legacyId = await allocateLegacyId('Initiatives');
   const inserted = await wixData.insert('Initiatives', {
     legacyId,
     initiativeName: input.name,
@@ -279,7 +272,7 @@ export async function deleteInitiative(id) {
     throw err;
   }
 
-  await wixData.remove('Initiatives', existing._id, { suppressAuth: true });
+  await deleteInitiativeRecords(wixData, existing.legacyId);
 
   await logAudit({
     event: 'initiative.deleted',
@@ -488,7 +481,7 @@ export async function addInitiativeMember(id, body = {}) {
   }
 
   const memberRole = role || 'participant';
-  const legacyId = await nextLegacyId('InitiativeMembers');
+  const legacyId = await allocateLegacyId('InitiativeMembers');
   const inserted = await wixData.insert('InitiativeMembers', {
     legacyId,
     initiativeLegacyId,

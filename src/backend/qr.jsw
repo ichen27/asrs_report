@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // QR CODES + NOTIFICATIONS — Wix Velo classic backend web module
@@ -17,13 +18,6 @@ const OPTS = { suppressAuth: true };
 function isExpired(expiresAt) {
   if (!expiresAt) return false;
   return new Date(expiresAt) < new Date();
-}
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId').limit(1).find(OPTS);
-  const max = r.items.length ? Number(r.items[0].legacyId || 0) : 0;
-  return max + 1;
 }
 
 function generateQRCodeKey() {
@@ -150,7 +144,7 @@ export async function generateQrCode({ qrType, targetId, description, expiresAt,
   const resolvedBase = baseUrl || 'https://example.com';
   const targetUrl = buildTargetUrl(qrType, targetId, qrCodeKey, resolvedBase);
 
-  const legacyId = await nextLegacyId('QrCodes');
+  const legacyId = await allocateLegacyId('QrCodes');
   const createdAt = new Date().toISOString();
 
   const inserted = await wixData.insert('QrCodes', {
@@ -207,7 +201,7 @@ export async function recordQrScan({ qrCodeKey, convertedToSubmission,
   const expired = isExpired(qrCode.expiresAt);
   const scannedAt = new Date().toISOString();
 
-  const legacyId = await nextLegacyId('QrScans');
+  const legacyId = await allocateLegacyId('QrScans');
   await wixData.insert('QrScans', {
     legacyId,
     qrCodeLegacyId: qrCode.legacyId,
