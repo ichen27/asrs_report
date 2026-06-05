@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { logAudit } from 'backend/audit';
 import { allocateLegacyId } from 'backend/legacy-id';
 
 /**
@@ -170,20 +171,7 @@ async function requirePermission(key) {
 
 async function bestEffortAudit(entry) {
   try {
-    const r = await wixData.query('AuditLog')
-      .descending('legacyId').limit(1).find({ suppressAuth: true });
-    const nextId = r.items.length ? Number(r.items[0].legacyId || 0) + 1 : 1;
-    await wixData.insert('AuditLog', {
-      legacyId: nextId,
-      event: entry.event,
-      userEmail: entry.userEmail || null,
-      targetType: entry.targetType || null,
-      targetId: entry.targetId || null,
-      reasonType: entry.reasonType || null,
-      reasonText: entry.reasonText || null,
-      payload: entry.payload || null,
-      createdAt: new Date().toISOString(),
-    }, { suppressAuth: true });
+    await logAudit(entry);
   } catch (e) {
     // best-effort: swallow
   }

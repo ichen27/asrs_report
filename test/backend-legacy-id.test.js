@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { setWixDataMock } from './helpers/wix-data-module.js';
 import { createWixDataMock } from './helpers/wix-data-mock.js';
@@ -21,5 +22,14 @@ describe('legacy ID allocation', () => {
     expect([...ids].sort((a, b) => a - b)).toEqual(
       Array.from({ length: 25 }, (_, index) => index + 1)
     );
+  });
+
+  test('import auditing does not use a max-plus-one allocator', async () => {
+    const source = await readFile(
+      new URL('../src/backend/importData.jsw', import.meta.url),
+      'utf8',
+    );
+
+    expect(source).not.toMatch(/descending\(['"]legacyId['"]\).*limit\(1\)/s);
   });
 });
