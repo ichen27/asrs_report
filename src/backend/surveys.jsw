@@ -13,9 +13,9 @@
  *************************************************************************/
 
 import wixData from 'wix-data';
-import { getSecret } from 'wix-secrets-backend';
 import { getCurrentAccess } from 'backend/asrs.jsw';
 import { mergeForUpdate } from 'backend/data-write';
+import { getOpenAiKey } from 'backend/settings';
 
 /* ============================ helpers ============================ */
 
@@ -156,8 +156,7 @@ function generateBasicStats(responses) {
 }
 
 async function generateAIReport(responses, basicStats) {
-  let apiKey = null;
-  try { apiKey = await getSecret('OPENAI_API_KEY'); } catch (e) { apiKey = null; }
+  const apiKey = await getOpenAiKey();
 
   if (!apiKey) {
     return {

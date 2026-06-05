@@ -11,6 +11,7 @@
 
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { getOpenAiStatus } from 'backend/settings';
 
 const SYSTEM_ROLES = ['admin', 'staff', 'public'];
 const MAX_CATEGORIES = 7;
@@ -997,72 +998,26 @@ export async function unlinkInitiativeCategory({ initiativeLegacyId, categoryLeg
 
 /* ============================================================================
  * SETTINGS  (was /api/settings — admin only)
- * In SQLite this was app_settings keyed by `key`. The Wix AppSettings model has
- * { legacyId, value, updatedAt } and uses legacyId as the natural key, so we
- * key settings rows by their legacyId. The OpenAI key is stored as the `value`
- * of the AppSettings row whose value object carries { settingKey:'openai_api_key' }.
- * For external OpenAI calls in Wix, prefer wix-secrets-backend (see caveats).
+ * OpenAI credentials are managed exclusively in Wix Secrets Manager.
  * ========================================================================== */
 
-const OPENAI_SETTING_KEY = 'openai_api_key';
-
-async function findSettingByKey(settingKey) {
-  // value is stored as an object { settingKey, raw }.
-  const all = await fetchAll(wixData.query('AppSettings'));
-  return all.find((s) => s.value && s.value.settingKey === settingKey) || null;
-}
-
 /**
- * Get masked OpenAI configuration status (admin only).
- * Returns { openai_configured, openai_source, openai_key_hint }.
+ * Get OpenAI configuration status (admin only).
  */
 export async function getSettings() {
-  // Original used 'admin.manage' (not in the allowed key list); mapped to users.manage.
   await requirePermission('users.manage');
-
-  const row = await findSettingByKey(OPENAI_SETTING_KEY);
-  const raw = row && row.value ? row.value.raw : null;
-  const hasKey = !!raw;
-
-  return {
-    openai_configured: hasKey,
-    openai_source: hasKey ? 'database' : 'none',
-    openai_key_hint: hasKey ? `sk-...${String(raw).slice(-4)}` : null,
-  };
+  return getOpenAiStatus();
 }
 
 /**
- * Update settings (admin only). Currently the OpenAI API key.
- * @param {{openai_api_key?:string}} body
+ * Secrets cannot be written through a public web module. Authorized maintainers
+ * configure OPENAI_API_KEY in Wix Secrets Manager.
  */
-export async function updateSettings(body = {}) {
+export async function updateSettings() {
   await requirePermission('users.manage');
-
-  if (body.openai_api_key !== undefined) {
-    const key = String(body.openai_api_key).trim();
-    const existing = await findSettingByKey(OPENAI_SETTING_KEY);
-
-    if (key) {
-      const value = { settingKey: OPENAI_SETTING_KEY, raw: key };
-      if (existing) {
-        await wixData.update(
-          'AppSettings',
-          { ...existing, value, updatedAt: nowIso() },
-          SUPPRESS
-        );
-      } else {
-        const legacyId = await nextLegacyId('AppSettings');
-        await wixData.insert(
-          'AppSettings',
-          { legacyId, value, updatedAt: nowIso() },
-          SUPPRESS
-        );
-      }
-    } else if (existing) {
-      // Empty string = remove the key.
-      await wixData.remove('AppSettings', existing._id, SUPPRESS);
-    }
-  }
-
-  return { success: true };
+  return {
+    success: false,
+    code: 'WIX_SECRET_REQUIRED',
+    message: 'Configure OPENAI_API_KEY in Wix Secrets Manager.',
+  };
 }
