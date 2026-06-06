@@ -18,6 +18,18 @@ import {
   sanitizeCategoryError,
   validateCategoryForm,
 } from '../src/public/dashboard/modules/categories.js';
+import {
+  comparisonSelection,
+  deleteReportPayload,
+  normalizeReportSnapshot,
+  renderReports,
+  reorderReportsPayload,
+  reportStatusPayload,
+  reportViewModel,
+  validateReportConfiguration,
+  validateTrendConfiguration,
+  wizardState,
+} from '../src/public/dashboard/modules/reports.js';
 
 describe('dashboard overview module', () => {
   test('computes dashboard metrics and recent initiatives', () => {
@@ -234,5 +246,128 @@ describe('category dashboard module', () => {
     expect(html).toContain('data-action="category-delete-confirm"');
     expect(html).toContain('data-action="category-reassign"');
     expect(html).not.toContain('<Education>');
+  });
+});
+
+describe('report dashboard module', () => {
+  const reports = [
+    {
+      id: 1,
+      name: 'Published Impact',
+      status: 'published',
+      initiativeId: 10,
+      initiativeName: 'Tutoring',
+      createdAt: '2026-06-01T12:00:00Z',
+    },
+    {
+      id: 2,
+      name: 'Draft STEM',
+      status: 'draft',
+      initiativeId: 20,
+      initiativeName: 'Robotics',
+      createdAt: '2026-06-05T12:00:00Z',
+    },
+    {
+      id: 3,
+      name: 'Completed Older',
+      status: 'completed',
+      initiativeId: 10,
+      initiativeName: 'Tutoring',
+      createdAt: '2026-05-01T12:00:00Z',
+    },
+  ];
+
+  test('filters published and management reports by query, status, initiative, and date', () => {
+    const published = reportViewModel({
+      reports,
+      mode: 'published',
+      filters: { query: 'impact', initiativeId: 10 },
+    });
+    const management = reportViewModel({
+      reports,
+      mode: 'management',
+      filters: { status: 'draft', startDate: '2026-06-01', endDate: '2026-06-30' },
+    });
+
+    expect(published.filtered.map((report) => report.name)).toEqual(['Published Impact']);
+    expect(management.filtered.map((report) => report.name)).toEqual(['Draft STEM']);
+    expect(published.metrics).toEqual({ published: 1, drafts: 1, completed: 1, total: 3 });
+  });
+
+  test('report wizard requires initiative and report name', () => {
+    expect(validateReportConfiguration({ initiativeId: '', name: '' })).toEqual({
+      initiativeId: 'Select an initiative.',
+      name: 'Report name is required.',
+    });
+  });
+
+  test('validates trend configuration and wizard step state', () => {
+    expect(validateTrendConfiguration({
+      enabledCalc: true,
+      variables: [],
+    })).toEqual({ variables: 'Choose at least one variable for trend calculation.' });
+    expect(wizardState({ step: 2 })).toEqual({
+      current: 2,
+      labels: ['Configuration', 'Trends', 'Preview & Generate'],
+    });
+  });
+
+  test('builds report status, reorder, delete, and comparison payloads', () => {
+    expect(reportStatusPayload({ id: 3, status: 'published' })).toEqual({
+      id: 3,
+      body: { status: 'published' },
+    });
+    expect(reorderReportsPayload([{ id: 2 }, { id: 1 }])).toEqual({
+      order: [
+        { id: 2, display_order: 1 },
+        { id: 1, display_order: 2 },
+      ],
+    });
+    expect(deleteReportPayload({ id: 7, reason: 'Duplicate' })).toEqual({
+      id: 7,
+      reason: 'Duplicate',
+    });
+    expect(comparisonSelection([1, 2, 3, 4], 3)).toEqual([1, 2, 3]);
+  });
+
+  test('normalizes report snapshots for viewer sections', () => {
+    const snapshot = normalizeReportSnapshot({
+      results: {
+        summary: { totalParticipants: 9 },
+        metrics: { totalRows: 4 },
+        chartData: { rows: [{ label: 'A', value: 2 }] },
+        filteredTableData: [{ grade: 'A' }],
+        trendData: [{ variable: 'Score', points: [] }],
+        explainability: { outputRowCount: 1 },
+      },
+    });
+
+    expect(snapshot.summary.totalParticipants).toBe(9);
+    expect(snapshot.metrics.totalRows).toBe(4);
+    expect(snapshot.tableRows).toEqual([{ grade: 'A' }]);
+    expect(snapshot.trends[0].variable).toBe('Score');
+  });
+
+  test('renders report viewer, management table, wizard, comparison, and AI actions safely', async () => {
+    const html = await renderReports({
+      request: async (action) => {
+        if (action === 'reports.list') return { reports };
+        if (action === 'reports.public') return [reports[0]];
+        if (action === 'initiatives.list') return { initiatives: [{ id: 10, name: '<Tutoring>' }] };
+        if (action === 'reports.ai.get') return { cached: false, insights: null };
+        return {};
+      },
+    });
+
+    expect(html).toContain('Published Reports');
+    expect(html).toContain('Management');
+    expect(html).toContain('Configuration');
+    expect(html).toContain('Trends');
+    expect(html).toContain('Preview &amp; Generate');
+    expect(html).toContain('data-action="report-delete-confirm"');
+    expect(html).toContain('data-action="report-ai-generate"');
+    expect(html).toContain('data-action="reports-reorder"');
+    expect(html).toContain('&lt;Tutoring&gt;');
+    expect(html).not.toContain('<Tutoring>');
   });
 });
