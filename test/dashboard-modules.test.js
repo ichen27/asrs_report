@@ -2,8 +2,22 @@ import { describe, expect, test, vi } from 'vitest';
 import {
   dashboardViewModel,
   loadDashboardData,
-  render,
+  renderDashboard,
 } from '../src/public/dashboard/modules/dashboard.js';
+import {
+  categoryNameForInitiative,
+  deleteInitiativePayload,
+  hydrateInitiativeForm,
+  initiativeViewModel,
+  renderInitiatives,
+  validateInitiativeForm,
+} from '../src/public/dashboard/modules/initiatives.js';
+import {
+  categoryReassignmentPayload,
+  renderCategories,
+  sanitizeCategoryError,
+  validateCategoryForm,
+} from '../src/public/dashboard/modules/categories.js';
 
 describe('dashboard overview module', () => {
   test('computes dashboard metrics and recent initiatives', () => {
@@ -67,7 +81,7 @@ describe('dashboard overview module', () => {
   });
 
   test('renders escaped dashboard cards, actions, table, and notifications', async () => {
-    const html = await render({
+    const html = await renderDashboard({
       request: async (action) => {
         if (action === 'initiatives.list') {
           return [{ id: 1, name: '<Active>', status: 'Active', participant_count: 3 }];
@@ -97,5 +111,128 @@ describe('dashboard overview module', () => {
     expect(html).toContain('&lt;Ready&gt;');
     expect(html).not.toContain('<Active>');
     expect(html).toContain('class="status-pill status-success"');
+  });
+});
+
+describe('initiative dashboard module', () => {
+  const initiatives = [
+    { id: 1, name: 'Active Tutoring', status: 'Active', categoryLegacyId: 10 },
+    { id: 2, name: 'Draft Robotics', status: 'Draft', categoryLegacyId: 20 },
+    { id: 3, name: 'Archived Debate', status: 'Archived', categoryLegacyId: 10 },
+  ];
+  const categories = [
+    { legacyId: 10, categoryName: 'Education' },
+    { legacyId: 20, categoryName: 'STEM' },
+  ];
+
+  test('computes initiative status counts and filters by search/status', () => {
+    const model = initiativeViewModel({
+      initiatives,
+      categories,
+      filters: { query: 'robot', status: 'draft' },
+    });
+
+    expect(model.metrics).toEqual({
+      active: 1,
+      draft: 1,
+      archived: 1,
+      total: 3,
+    });
+    expect(model.filtered.map((item) => item.name)).toEqual(['Draft Robotics']);
+  });
+
+  test('displays category names for initiatives', () => {
+    expect(categoryNameForInitiative(initiatives[0], categories)).toBe('Education');
+    expect(categoryNameForInitiative({ categoryLegacyId: 99 }, categories)).toBe('Uncategorized');
+  });
+
+  test('hydrates edit forms and validates required initiative name', () => {
+    expect(hydrateInitiativeForm({
+      id: 7,
+      initiativeName: 'Mentoring',
+      description: 'After school',
+      status: 'Active',
+      settings: { public: true },
+      attributes: [{ key: 'grade' }],
+      questions: [{ label: 'Question' }],
+    })).toMatchObject({
+      id: 7,
+      name: 'Mentoring',
+      description: 'After school',
+      status: 'Active',
+      public: true,
+    });
+    expect(validateInitiativeForm({ name: '   ' })).toEqual({
+      name: 'Initiative name is required.',
+    });
+  });
+
+  test('builds delete confirmation payloads', () => {
+    expect(deleteInitiativePayload({ id: 9 })).toEqual({ id: 9 });
+    expect(() => deleteInitiativePayload({})).toThrow('Initiative id is required.');
+  });
+
+  test('renders initiative table, edit form, and management tabs safely', async () => {
+    const html = await renderInitiatives({
+      request: async (action) => {
+        if (action === 'initiatives.list') return { initiatives };
+        if (action === 'categories.list') return { categories };
+        return [];
+      },
+    });
+
+    expect(html).toContain('Active Tutoring');
+    expect(html).toContain('Education');
+    expect(html).toContain('data-action="initiative-edit"');
+    expect(html).toContain('data-action="initiative-delete-confirm"');
+    expect(html).toContain('Members');
+    expect(html).toContain('Participants');
+    expect(html).toContain('Submissions');
+  });
+});
+
+describe('category dashboard module', () => {
+  test('validates category names and reassignment targets', () => {
+    expect(validateCategoryForm({ category_name: '   ' })).toEqual({
+      category_name: 'Category name is required.',
+    });
+    expect(categoryReassignmentPayload({ sourceId: 1, targetId: 2 })).toEqual({
+      id: 1,
+      targetId: 2,
+    });
+    expect(() => categoryReassignmentPayload({ sourceId: 1, targetId: 1 }))
+      .toThrow('Choose a different category to receive linked initiatives.');
+  });
+
+  test('sanitizes linked-category backend errors', () => {
+    const error = new Error('Category has linked initiatives in InitiativeCategories');
+    error.linked = [{ initiative_name: 'Robotics' }];
+
+    expect(sanitizeCategoryError(error)).toBe(
+      'Category has linked initiatives. Reassign Robotics before deleting.',
+    );
+  });
+
+  test('renders category workflows and reassignment options safely', async () => {
+    const html = await renderCategories({
+      request: async (action) => {
+        if (action === 'categories.list') {
+          return {
+            categories: [
+              { legacyId: 1, categoryName: '<Education>', description: 'Programs' },
+              { legacyId: 2, categoryName: 'STEM', description: '' },
+            ],
+          };
+        }
+        return {};
+      },
+    });
+
+    expect(html).toContain('&lt;Education&gt;');
+    expect(html).toContain('data-action="category-create"');
+    expect(html).toContain('data-action="category-update"');
+    expect(html).toContain('data-action="category-delete-confirm"');
+    expect(html).toContain('data-action="category-reassign"');
+    expect(html).not.toContain('<Education>');
   });
 });

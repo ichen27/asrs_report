@@ -4,17 +4,19 @@ import { escapeText } from './render.js';
 import { createDashboardState } from './state.js';
 import { renderShell } from './shell.js';
 import { renderDashboard } from './modules/dashboard.js';
+import { renderInitiatives } from './modules/initiatives.js';
+import { renderCategories } from './modules/categories.js';
 
 const pending = new Map();
 const state = createDashboardState();
 const moduleLoaders = {
   dashboard: () => Promise.resolve({ render: renderDashboard }),
-  initiatives: () => Promise.resolve({ render: renderUnavailableModule }),
+  initiatives: () => Promise.resolve({ render: renderInitiatives }),
   reports: () => Promise.resolve({ render: renderUnavailableModule }),
   surveys: () => Promise.resolve({ render: renderUnavailableModule }),
   goals: () => Promise.resolve({ render: renderUnavailableModule }),
   progress: () => Promise.resolve({ render: renderUnavailableModule }),
-  categories: () => Promise.resolve({ render: renderUnavailableModule }),
+  categories: () => Promise.resolve({ render: renderCategories }),
   users: () => Promise.resolve({ render: renderUnavailableModule }),
   audit: () => Promise.resolve({ render: renderUnavailableModule }),
   budgets: () => Promise.resolve({ render: renderUnavailableModule }),
