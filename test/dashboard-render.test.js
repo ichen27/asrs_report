@@ -1,6 +1,11 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { escapeText, formatDate, statusClass } from '../src/public/dashboard/render.js';
 import { renderShell } from '../src/public/dashboard/shell.js';
+
+const STYLES_PATH = new URL('../src/public/dashboard/styles.css', import.meta.url);
+const styles = readFileSync(STYLES_PATH, 'utf8');
 
 describe('dashboard render helpers', () => {
   test('escapes user-provided HTML', () => {
@@ -55,8 +60,29 @@ describe('dashboard render helpers', () => {
     expect(formatDate('')).toBe('—');
   });
 
-  test('formats valid local dates in en-US without timezone assumptions', () => {
-    expect(formatDate(new Date(2026, 5, 6, 12))).toBe('Jun 6, 2026');
+  test('formats valid dates in en-US without timezone assumptions', () => {
+    expect(formatDate(new Date(Date.UTC(2026, 5, 6, 12)))).toBe('Jun 6, 2026');
+  });
+
+  test('formats backend date strings identically across client timezones', () => {
+    const renderDate = (timezone) => execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        '--input-type=module',
+        '--eval',
+        `import { formatDate } from ${JSON.stringify(
+          new URL('../src/public/dashboard/render.js', import.meta.url).href,
+        )}; process.stdout.write(formatDate('2026-06-06'));`,
+      ],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, TZ: timezone },
+      },
+    );
+
+    expect(renderDate('UTC')).toBe('Jun 6, 2026');
+    expect(renderDate('America/Chicago')).toBe('Jun 6, 2026');
   });
 
   test('formats numeric zero as an absent date', () => {
@@ -74,9 +100,13 @@ describe('dashboard shell', () => {
   test('renders required shell regions and explicit button types', () => {
     const html = renderShell({});
 
-    expect(html).toContain('data-sidebar');
-    expect(html).toContain('data-close-menu');
-    expect(html).toContain('data-open-menu');
+    expect(html).toContain('id="dashboard-sidebar" class="sidebar" data-sidebar');
+    expect(html).toContain(
+      'data-close-menu aria-controls="dashboard-sidebar" aria-label="Close navigation"',
+    );
+    expect(html).toContain(
+      'data-open-menu class="menu-button" aria-controls="dashboard-sidebar" aria-expanded="false" aria-label="Open navigation"',
+    );
     expect(html).toContain('ASRS Initiatives');
     expect(html).toContain('data-page-title');
     expect(html).toContain('data-global-search');
@@ -166,6 +196,67 @@ describe('dashboard shell', () => {
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
   });
 
+  test('skips malformed navigation labels, ids, and item labels', () => {
+    const html = renderShell({
+      navigation: [
+        { label: '', items: [{ id: 'hidden-group', label: 'Hidden Group' }] },
+        { label: '   ', items: [{ id: 'spaced-group', label: 'Spaced Group' }] },
+        { label: {}, items: [{ id: 'object-group', label: 'Object Group' }] },
+        {
+          label: 'Valid',
+          items: [
+            { id: '', label: 'Empty ID' },
+            { id: '   ', label: 'Spaced ID' },
+            { id: {}, label: 'Object ID' },
+            { id: 'empty-label', label: '' },
+            { id: 'spaced-label', label: '   ' },
+            { id: 'object-label', label: {} },
+            { id: 'valid', label: 'Valid Item' },
+          ],
+        },
+      ],
+      activeModule: {},
+    });
+
+    expect(html).toContain('data-module="valid"');
+    expect(html).toContain('>Valid Item</span>');
+    expect(html).not.toContain('hidden-group');
+    expect(html).not.toContain('spaced-group');
+    expect(html).not.toContain('object-group');
+    expect(html).not.toContain('Empty ID');
+    expect(html).not.toContain('Spaced ID');
+    expect(html).not.toContain('Object ID');
+    expect(html).not.toContain('empty-label');
+    expect(html).not.toContain('spaced-label');
+    expect(html).not.toContain('object-label');
+    expect(html).not.toContain('[object Object]');
+    expect(html).not.toContain('aria-current="page"');
+  });
+
+  test('deduplicates navigation ids globally and preserves the first item', () => {
+    const html = renderShell({
+      navigation: [
+        {
+          label: 'Main',
+          items: [{ id: 'reports', label: 'First Reports' }],
+        },
+        {
+          label: 'Other',
+          items: [
+            { id: 'reports', label: 'Duplicate Reports' },
+            { id: 'profile', label: 'Profile' },
+          ],
+        },
+      ],
+      activeModule: 'reports',
+    });
+
+    expect(html.match(/data-module="reports"/g)).toHaveLength(1);
+    expect(html).toContain('First Reports');
+    expect(html).not.toContain('Duplicate Reports');
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+  });
+
   test('derives escaped initials from names and email addresses', () => {
     const named = renderShell({
       access: { displayName: 'Ada Lovelace', email: 'ada@example.com' },
@@ -181,5 +272,46 @@ describe('dashboard shell', () => {
     expect(emailed.match(/>GH</g)).toHaveLength(2);
     expect(escaped).not.toContain('<script>');
     expect(escaped.match(/>&lt;A</g)).toHaveLength(2);
+  });
+});
+
+describe('dashboard shell styles', () => {
+  test('keeps the closed mobile sidebar hidden and non-interactive', () => {
+    expect(styles).toMatch(
+      /\.sidebar \{[^}]*visibility: visible;[^}]*pointer-events: auto;/,
+    );
+    expect(styles).toMatch(
+      /@media \(max-width: 1024px\)[\s\S]*?\.sidebar \{[^}]*transform: translateX\(-100%\);[^}]*visibility: hidden;[^}]*pointer-events: none;[^}]*transition: transform \.2s ease, visibility 0s linear \.2s;/,
+    );
+    expect(styles).toMatch(
+      /\.sidebar\.open \{[^}]*transform: translateX\(0\);[^}]*visibility: visible;[^}]*pointer-events: auto;[^}]*transition-delay: 0s;/,
+    );
+    expect(styles).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.sidebar \{[^}]*transition-delay: 0s !important;/,
+    );
+  });
+
+  test('uses accessible foregrounds for semantic and primary treatments', () => {
+    expect(styles).toMatch(
+      /\.button-primary \{[^}]*background: var\(--primary\);[^}]*color: var\(--text\);/,
+    );
+    expect(styles).toMatch(
+      /\.button-primary:hover \{[^}]*background: var\(--primary\);[^}]*box-shadow: inset 0 0 0 2px var\(--primary-hover\);/,
+    );
+    expect(styles).toMatch(
+      /\.nav-item\.active \{[^}]*background: var\(--primary\);[^}]*color: var\(--text\);/,
+    );
+    expect(styles).toMatch(
+      /\.status-success \{[^}]*border-color: var\(--success\);[^}]*color: var\(--text\);/,
+    );
+    expect(styles).toMatch(
+      /\.status-warning \{[^}]*border-color: var\(--warning\);[^}]*color: var\(--text\);/,
+    );
+    expect(styles).toMatch(
+      /\.status-danger \{[^}]*border-color: var\(--danger\);[^}]*color: var\(--text\);/,
+    );
+    expect(styles).not.toMatch(
+      /(?:^|[;{]\s*)color:\s*var\(--(?:primary|success|warning|danger)\)/m,
+    );
   });
 });
