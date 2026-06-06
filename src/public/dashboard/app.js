@@ -3,11 +3,12 @@ import { visibleNavigation } from './navigation.js';
 import { escapeText } from './render.js';
 import { createDashboardState } from './state.js';
 import { renderShell } from './shell.js';
+import { renderDashboard } from './modules/dashboard.js';
 
 const pending = new Map();
 const state = createDashboardState();
 const moduleLoaders = {
-  dashboard: () => Promise.resolve({ render: renderDashboardHome }),
+  dashboard: () => Promise.resolve({ render: renderDashboard }),
   initiatives: () => Promise.resolve({ render: renderUnavailableModule }),
   reports: () => Promise.resolve({ render: renderUnavailableModule }),
   surveys: () => Promise.resolve({ render: renderUnavailableModule }),
@@ -59,16 +60,6 @@ function moduleTitle(moduleId) {
   return navigation
     .flatMap((group) => group.items)
     .find((item) => item.id === moduleId)?.label || 'Dashboard';
-}
-
-function renderDashboardHome() {
-  return `
-    <div class="card">
-      <p class="metric-label">Operations Console</p>
-      <h2>ASRS dashboard is connected</h2>
-      <p>Use the sidebar to open initiatives, reports, surveys, goals, budgets, users, audit logs, imports, and profile tools.</p>
-    </div>
-  `;
 }
 
 function renderUnavailableModule({ moduleId }) {

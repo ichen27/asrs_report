@@ -113,6 +113,10 @@ input:disabled, select:disabled, textarea:disabled, button:disabled { cursor: no
 .table-wrapper { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .table-wrapper .data-table { min-width: 720px; }
 .data-table tbody tr:hover { background: var(--surface-muted); }
+.dashboard-overview { display: grid; gap: 24px; }
+.dashboard-overview > .card:first-child { display: grid; gap: 12px; }
+.notification-drawer { display: grid; gap: 12px; }
+.notification-drawer .toast { position: static; width: 100%; }
 
 :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
