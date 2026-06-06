@@ -64,6 +64,29 @@ import {
   renderConflicts,
   sanitizeConflictPatch,
 } from '../src/public/dashboard/modules/conflicts.js';
+import {
+  disableSelfDelete,
+  renderUsers,
+  rolePayload,
+  userFilters,
+  userPayload,
+} from '../src/public/dashboard/modules/users.js';
+import {
+  auditQueryPayload,
+  renderAudit,
+} from '../src/public/dashboard/modules/audit.js';
+import {
+  importFileType,
+  importPreviewState,
+  importPreviewPayload,
+  renderImport,
+} from '../src/public/dashboard/modules/import.js';
+import {
+  profileActionIntent,
+  profilePayload,
+  renderProfile,
+  validateProfileForm,
+} from '../src/public/dashboard/modules/profile.js';
 
 describe('dashboard overview module', () => {
   test('computes dashboard metrics and recent initiatives', () => {
@@ -646,5 +669,116 @@ describe('performance dashboard modules', () => {
     expect(html).toContain('&lt;New&gt;');
     expect(html).not.toContain('<Tutoring>');
     expect(html).not.toContain('<New>');
+  });
+});
+
+describe('administration dashboard modules', () => {
+  test('filters users, disables self-delete, and builds user/role payloads', () => {
+    const users = [
+      { legacyId: 1, first_name: 'Ada', last_name: 'Admin', email: 'ada@example.org', user_type: 'admin' },
+      { legacyId: 2, first_name: 'Sam', last_name: 'Staff', email: 'sam@example.org', user_type: 'staff' },
+    ];
+
+    expect(userFilters(users, { query: 'sam', role: 'staff' }).map((user) => user.email))
+      .toEqual(['sam@example.org']);
+    expect(disableSelfDelete(users[0], { email: 'ada@example.org' })).toBe(true);
+    expect(userPayload({
+      first_name: 'Sam',
+      last_name: 'Staff',
+      email: 'SAM@EXAMPLE.ORG',
+      user_type: 'staff',
+      phone_number: '(555) 123-4567',
+    })).toEqual({
+      first_name: 'Sam',
+      last_name: 'Staff',
+      email: 'sam@example.org',
+      user_type: 'staff',
+      phone_number: '5551234567',
+    });
+    expect(rolePayload({ role: 'staff', name: 'staff', permissions: ['users.manage'] })).toEqual({
+      role: 'staff',
+      name: 'staff',
+      permissions: ['users.manage'],
+    });
+  });
+
+  test('serializes audit queries and import preview state', () => {
+    expect(auditQueryPayload({
+      query: 'delete',
+      dateFrom: '2026-06-01',
+      dateTo: '2026-06-06',
+      page: 2,
+      limit: 25,
+    })).toEqual({
+      q: 'delete',
+      dateFrom: '2026-06-01',
+      dateTo: '2026-06-06',
+      limit: 25,
+      offset: 25,
+    });
+    expect(importFileType('users.csv')).toBe('csv');
+    expect(importFileType('records.json')).toBe('json');
+    expect(importPreviewState({ previewRows: [{ id: 1 }], totalRows: 10, previewToken: 'abc' }))
+      .toMatchObject({ ready: true, totalRows: 10 });
+    expect(importPreviewPayload({
+      table: 'initiative',
+      fileName: 'initiative.csv',
+      fileContent: 'name\nTutoring',
+      conflictMode: 'upsert',
+    })).toMatchObject({
+      table: 'initiative',
+      fileType: 'csv',
+      conflictMode: 'upsert',
+    });
+  });
+
+  test('validates profile forms and emits Wix account action intents', () => {
+    expect(validateProfileForm({ first_name: '', last_name: '', email: 'bad', phone_number: '12' }))
+      .toMatchObject({
+        first_name: 'First name is required.',
+        last_name: 'Last name is required.',
+        email: 'Enter a valid email address.',
+        phone_number: 'Phone number must be 10 digits.',
+      });
+    expect(profilePayload({
+      first_name: 'Ada',
+      last_name: 'Lovelace',
+      email: 'ADA@EXAMPLE.ORG',
+      phone_number: '(555) 123-4567',
+    })).toEqual({
+      first_name: 'Ada',
+      last_name: 'Lovelace',
+      email: 'ada@example.org',
+      phone_number: '5551234567',
+    });
+    expect(profileActionIntent('account')).toEqual({ action: 'account.open' });
+    expect(profileActionIntent('logout')).toEqual({ action: 'auth.logout' });
+  });
+
+  test('renders users, roles, audit, import, and profile screens safely', async () => {
+    const api = {
+      request: async (action) => {
+        if (action === 'users.list') return { users: [{ legacyId: 1, first_name: '<Ada>', last_name: 'Admin', email: 'ada@example.org', user_type: 'admin' }] };
+        if (action === 'roles.list') return { roles: [{ type: 'admin', permissions: ['users.manage'], user_count: 1 }], allPermissions: [{ key: 'users.manage', label: 'Users' }] };
+        if (action === 'audit.search') return { total: 1, rows: [{ legacyId: 1, event: 'user.deleted', userEmail: '<admin@example.org>', targetType: 'user', targetId: '2', reasonText: 'cleanup', createdAt: '2026-06-01', payload: { ok: true } }] };
+        if (action === 'import.schemas') return { tables: [{ name: 'initiative', label: '<Initiative>', columns: [{ name: 'name', required: true }] }] };
+        if (action === 'profile.get') return { user: { first_name: '<Ada>', last_name: 'Admin', email: 'ada@example.org', user_type: 'admin' }, submissions: [{ legacyId: 5, initiative_name: 'Tutoring', submitted_at: '2026-06-01' }] };
+        return {};
+      },
+      access: { email: 'ada@example.org' },
+    };
+
+    const html = `${await renderUsers(api)}${await renderAudit(api)}${await renderImport(api)}${await renderProfile(api)}`;
+    expect(html).toContain('Wix Members controls invitations and credentials');
+    expect(html).toContain('data-action="user-delete"');
+    expect(html).toContain('data-action="role-save"');
+    expect(html).toContain('data-action="audit-search"');
+    expect(html).toContain('data-action="import-preview"');
+    expect(html).toContain('data-action="profile-save"');
+    expect(html).toContain('data-action="account-open"');
+    expect(html).toContain('data-action="auth-logout"');
+    expect(html).toContain('&lt;Ada&gt;');
+    expect(html).toContain('&lt;Initiative&gt;');
+    expect(html).not.toContain('<Ada>');
   });
 });

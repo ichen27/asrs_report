@@ -11,6 +11,10 @@ import { renderSurveys } from './modules/surveys.js';
 import { renderGoals } from './modules/goals.js';
 import { renderBudgets } from './modules/budgets.js';
 import { renderConflicts } from './modules/conflicts.js';
+import { renderUsers } from './modules/users.js';
+import { renderAudit } from './modules/audit.js';
+import { renderImport } from './modules/import.js';
+import { renderProfile } from './modules/profile.js';
 
 const pending = new Map();
 const state = createDashboardState();
@@ -22,12 +26,12 @@ const moduleLoaders = {
   goals: () => Promise.resolve({ render: renderGoals }),
   progress: () => Promise.resolve({ render: renderGoals }),
   categories: () => Promise.resolve({ render: renderCategories }),
-  users: () => Promise.resolve({ render: renderUnavailableModule }),
-  audit: () => Promise.resolve({ render: renderUnavailableModule }),
+  users: () => Promise.resolve({ render: renderUsers }),
+  audit: () => Promise.resolve({ render: renderAudit }),
   budgets: () => Promise.resolve({ render: renderBudgets }),
   conflicts: () => Promise.resolve({ render: renderConflicts }),
-  import: () => Promise.resolve({ render: renderUnavailableModule }),
-  profile: () => Promise.resolve({ render: renderUnavailableModule }),
+  import: () => Promise.resolve({ render: renderImport }),
+  profile: () => Promise.resolve({ render: renderProfile }),
 };
 
 let currentAccess = null;

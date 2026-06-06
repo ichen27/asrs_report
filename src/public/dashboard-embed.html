@@ -2599,6 +2599,365 @@ async function renderConflicts(api) {
   `;
 }
 
+/* src/public/dashboard/modules/users.js */
+const USER_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function adminUsersCollection(value, key = 'users') {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  return [];
+}
+
+function adminUserName(user) {
+  return `${user.first_name || user.firstName || ''} ${user.last_name || user.lastName || ''}`.trim()
+    || user.email
+    || `User ${user.legacyId || user.id || ''}`.trim();
+}
+
+function userFilters(users = [], filters = {}) {
+  const query = String(filters.query || '').trim().toLowerCase();
+  const role = String(filters.role || '').trim().toLowerCase();
+  return users.filter((user) => {
+    const text = `${adminUserName(user)} ${user.email || ''}`.toLowerCase();
+    const userRole = String(user.user_type || user.role || '').toLowerCase();
+    return (!query || text.includes(query)) && (!role || userRole === role);
+  });
+}
+
+function disableSelfDelete(user = {}, access = {}) {
+  return String(user.email || '').toLowerCase() === String(access.email || '').toLowerCase();
+}
+
+function userPayload(user = {}) {
+  return {
+    first_name: String(user.first_name || '').trim(),
+    last_name: String(user.last_name || '').trim(),
+    email: String(user.email || '').trim().toLowerCase(),
+    user_type: user.user_type,
+    phone_number: user.phone_number ? String(user.phone_number).replace(/\D/g, '') : null,
+  };
+}
+
+function rolePayload(role = {}) {
+  return {
+    role: role.role,
+    name: role.name,
+    permissions: Array.isArray(role.permissions) ? role.permissions : [],
+  };
+}
+
+function renderUserRows(users, access) {
+  if (users.length === 0) return '<tr><td colspan="5">No users found.</td></tr>';
+  return users.map((user) => {
+    const selfDelete = disableSelfDelete(user, access);
+    return `
+      <tr>
+        <td>${escapeText(adminUserName(user))}</td>
+        <td>${escapeText(user.email || '')}</td>
+        <td><span class="status-pill status-neutral">${escapeText(user.user_type || user.role || 'public')}</span></td>
+        <td>${escapeText(user.phone_number || user.phone || '')}</td>
+        <td>
+          <div class="button-row">
+            <button type="button" class="button" data-action="user-role" data-id="${escapeText(user.legacyId)}">Change role</button>
+            <button type="button" class="button-danger" data-action="user-delete" data-id="${escapeText(user.legacyId)}"${selfDelete ? ' disabled' : ''}>Delete</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderRoleRows(roles, permissions) {
+  if (roles.length === 0) return '<tr><td colspan="4">No roles found.</td></tr>';
+  return roles.map((role) => `
+    <tr>
+      <td>${escapeText(role.type || role.role)}</td>
+      <td>${escapeText(role.user_count || 0)}</td>
+      <td>${escapeText((role.permissions || []).join(', '))}</td>
+      <td>
+        <div class="button-row">
+          <button type="button" class="button" data-action="role-save" data-role="${escapeText(role.type || role.role)}">Save permissions</button>
+          <button type="button" class="button-danger" data-action="role-delete" data-role="${escapeText(role.type || role.role)}"${role.is_system ? ' disabled' : ''}>Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('') + `
+    <tr>
+      <td colspan="4">
+        <div class="form-help">Available permissions: ${escapeText(permissions.map((permission) => permission.key || permission.label).join(', '))}</div>
+      </td>
+    </tr>
+  `;
+}
+
+function renderUserCreateForm(roles) {
+  return `
+    <form class="card form-grid" data-form="user">
+      <p class="form-help form-field-full">Wix Members controls invitations and credentials. This form manages the ASRS profile and role mirror only.</p>
+      <div class="form-field"><label>First name<input name="first_name" /></label></div>
+      <div class="form-field"><label>Last name<input name="last_name" /></label></div>
+      <div class="form-field"><label>Email<input name="email" type="email" /></label></div>
+      <div class="form-field"><label>Phone<input name="phone_number" /></label></div>
+      <div class="form-field">
+        <label>Role<select name="user_type">${roles.map((role) => `<option value="${escapeText(role.type || role.role)}">${escapeText(role.type || role.role)}</option>`).join('')}</select></label>
+      </div>
+      <div class="button-row form-field-full"><button type="submit" class="button-primary" data-action="user-create">Create user profile</button></div>
+    </form>
+  `;
+}
+
+async function renderUsers(api) {
+  const [userData, roleData] = await Promise.all([
+    api.request('users.list'),
+    api.request('roles.list'),
+  ]);
+  const users = adminUsersCollection(userData);
+  const roles = adminUsersCollection(roleData, 'roles');
+  const permissions = adminUsersCollection(roleData, 'allPermissions');
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Administration</p>
+        <h2>Users & Roles</h2>
+        <p>Search users, change roles, and manage role permission sets. Backend protections still enforce self-delete and last-admin safety.</p>
+      </section>
+      ${renderUserCreateForm(roles)}
+      <section class="card">
+        <div class="form-grid">
+          <div class="form-field"><label>Search<input data-filter="user-search" /></label></div>
+          <div class="form-field"><label>Role filter<input data-filter="user-role" /></label></div>
+        </div>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Phone</th><th>Actions</th></tr></thead><tbody>${renderUserRows(users, api.access || {})}</tbody></table></div>
+      </section>
+      <section class="card">
+        <p class="metric-label">Roles</p>
+        <h2>Permission selection</h2>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Role</th><th>Users</th><th>Permissions</th><th>Actions</th></tr></thead><tbody>${renderRoleRows(roles, permissions)}</tbody></table></div>
+      </section>
+    </div>
+  `;
+}
+
+function validateUserPayload(user = {}) {
+  const errors = {};
+  const payload = userPayload(user);
+  if (!payload.first_name) errors.first_name = 'First name is required.';
+  if (!payload.last_name) errors.last_name = 'Last name is required.';
+  if (!USER_EMAIL_PATTERN.test(payload.email)) errors.email = 'Enter a valid email address.';
+  if (!payload.user_type) errors.user_type = 'Select a role.';
+  return errors;
+}
+
+/* src/public/dashboard/modules/audit.js */
+function auditRows(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.rows)) return value.rows;
+  if (value && typeof value === 'object' && Array.isArray(value.entries)) return value.entries;
+  return [];
+}
+
+function auditQueryPayload(filters = {}) {
+  const limit = Math.min(Number(filters.limit || 50), 1000);
+  const page = Math.max(Number(filters.page || 1), 1);
+  return {
+    q: String(filters.query || filters.q || '').trim(),
+    dateFrom: filters.dateFrom || '',
+    dateTo: filters.dateTo || '',
+    limit,
+    offset: (page - 1) * limit,
+  };
+}
+
+function renderAuditRows(rows) {
+  if (rows.length === 0) return '<tr><td colspan="6">No audit entries found.</td></tr>';
+  return rows.map((row) => `
+    <tr>
+      <td>${escapeText(formatDate(row.createdAt || row.created_at))}</td>
+      <td>${escapeText(row.userEmail || row.actor || '')}</td>
+      <td>${escapeText(row.event || row.action || '')}</td>
+      <td>${escapeText(row.targetType || '')}:${escapeText(row.targetId || '')}</td>
+      <td>${escapeText(row.reasonText || row.reason || '')}</td>
+      <td><pre>${escapeText(JSON.stringify(row.payload || {}, null, 2))}</pre></td>
+    </tr>
+  `).join('');
+}
+
+async function renderAudit(api) {
+  const result = await api.request('audit.search', auditQueryPayload({ limit: 50 }));
+  const rows = auditRows(result);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Audit</p>
+        <h2>Audit log</h2>
+        <form class="form-grid" data-form="audit">
+          <div class="form-field"><label>Search<input name="query" /></label></div>
+          <div class="form-field"><label>From<input name="dateFrom" type="date" /></label></div>
+          <div class="form-field"><label>To<input name="dateTo" type="date" /></label></div>
+          <div class="button-row"><button type="submit" class="button-primary" data-action="audit-search">Search audit</button></div>
+        </form>
+        <p class="form-help">Showing ${escapeText(rows.length)} of ${escapeText(result.total || rows.length)} entries.</p>
+      </section>
+      <section class="card">
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Event</th><th>Target</th><th>Reason</th><th>Payload</th></tr></thead><tbody>${renderAuditRows(rows)}</tbody></table></div>
+      </section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/import.js */
+function importTables(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.tables)) return value.tables;
+  return [];
+}
+
+function importFileType(fileName = '') {
+  const lower = String(fileName).toLowerCase();
+  if (lower.endsWith('.csv')) return 'csv';
+  if (lower.endsWith('.json')) return 'json';
+  return null;
+}
+
+function importPreviewState(preview = {}) {
+  return {
+    ready: Boolean(preview.previewToken),
+    totalRows: Number(preview.totalRows || 0),
+    previewRows: Array.isArray(preview.previewRows) ? preview.previewRows : [],
+    fileColumns: Array.isArray(preview.fileColumns) ? preview.fileColumns : [],
+  };
+}
+
+function importPreviewPayload(file = {}) {
+  const fileType = file.fileType || importFileType(file.fileName);
+  if (!fileType) throw new Error('Import file must be CSV or JSON.');
+  const fileContent = String(file.fileContent || '');
+  if (new TextEncoder().encode(fileContent).byteLength > MAX_MESSAGE_BYTES) {
+    throw new Error('Import file exceeds the dashboard message limit.');
+  }
+  return {
+    table: file.table,
+    fileContent,
+    fileType,
+    conflictMode: file.conflictMode || 'skip',
+  };
+}
+
+function renderImportTables(tables) {
+  return tables.map((table) => `
+    <article class="card">
+      <h3>${escapeText(table.label || table.name)}</h3>
+      <p class="form-help">${escapeText((table.columns || []).map((column) => `${column.name}${column.required ? '*' : ''}`).join(', '))}</p>
+    </article>
+  `).join('');
+}
+
+async function renderImport(api) {
+  const schemaData = await api.request('import.schemas');
+  const tables = importTables(schemaData);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Import</p>
+        <h2>Upload, Review, Result</h2>
+        <p>Read CSV and JSON files with FileReader, preview mappings, then execute with skip, fail, or upsert conflict modes.</p>
+      </section>
+      <form class="card form-grid" data-form="import">
+        <div class="form-field"><label>Table<select name="table">${tables.map((table) => `<option value="${escapeText(table.name)}">${escapeText(table.label || table.name)}</option>`).join('')}</select></label></div>
+        <div class="form-field"><label>Conflict mode<select name="conflictMode"><option>skip</option><option>fail</option><option>upsert</option></select></label></div>
+        <div class="form-field form-field-full"><label>File<input name="file" type="file" accept=".csv,.json" /></label></div>
+        <div class="button-row form-field-full">
+          <button type="button" class="button-primary" data-action="import-preview">Preview import</button>
+          <button type="button" class="button-secondary" data-action="import-execute">Execute import</button>
+          <button type="button" class="button-secondary" data-action="import-batch">Batch import</button>
+        </div>
+      </form>
+      <section class="metric-grid">${renderImportTables(tables)}</section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/profile.js */
+const PROFILE_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function profileSubmissions(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.submissions)) return value.submissions;
+  return [];
+}
+
+function validateProfileForm(form = {}) {
+  const errors = {};
+  if (!String(form.first_name || '').trim()) errors.first_name = 'First name is required.';
+  if (!String(form.last_name || '').trim()) errors.last_name = 'Last name is required.';
+  if (!PROFILE_EMAIL_PATTERN.test(String(form.email || '').trim())) errors.email = 'Enter a valid email address.';
+  const phone = String(form.phone_number || '').replace(/\D/g, '');
+  if (phone && phone.length !== 10) errors.phone_number = 'Phone number must be 10 digits.';
+  return errors;
+}
+
+function profilePayload(form = {}) {
+  return {
+    first_name: String(form.first_name || '').trim(),
+    last_name: String(form.last_name || '').trim(),
+    email: String(form.email || '').trim().toLowerCase(),
+    phone_number: form.phone_number ? String(form.phone_number).replace(/\D/g, '') : null,
+  };
+}
+
+function profileActionIntent(kind) {
+  if (kind === 'account') return { action: 'account.open' };
+  if (kind === 'logout') return { action: 'auth.logout' };
+  if (kind === 'home') return { action: 'site.home' };
+  return { action: null };
+}
+
+function renderSubmissionHistory(submissions) {
+  if (submissions.length === 0) return '<tr><td colspan="3">No submissions yet.</td></tr>';
+  return submissions.map((submission) => `
+    <tr>
+      <td>${escapeText(submission.initiative_name || '')}</td>
+      <td>${escapeText(formatDate(submission.submitted_at || submission.submittedAt))}</td>
+      <td>${escapeText(submission.legacyId || submission.id || '')}</td>
+    </tr>
+  `).join('');
+}
+
+async function renderProfile(api) {
+  const profile = await api.request('profile.get');
+  const user = profile.user || {};
+  const submissions = profileSubmissions(profile);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Profile</p>
+        <h2>${escapeText(`${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email || 'My Profile')}</h2>
+        <p>Update ASRS profile fields here. Use Wix account controls for login, password, and credential settings.</p>
+      </section>
+      <form class="card form-grid" data-form="profile">
+        <div class="form-field"><label>First name<input name="first_name" value="${escapeText(user.first_name || '')}" /></label></div>
+        <div class="form-field"><label>Last name<input name="last_name" value="${escapeText(user.last_name || '')}" /></label></div>
+        <div class="form-field"><label>Email<input name="email" type="email" value="${escapeText(user.email || '')}" /></label></div>
+        <div class="form-field"><label>Phone<input name="phone_number" value="${escapeText(user.phone_number || '')}" /></label></div>
+        <div class="button-row form-field-full">
+          <button type="submit" class="button-primary" data-action="profile-save">Save profile</button>
+          <button type="button" class="button-secondary" data-action="account-open">Open Wix account</button>
+          <button type="button" class="button-secondary" data-action="auth-logout">Log out</button>
+          <button type="button" class="button-danger" data-action="profile-delete">Delete profile</button>
+        </div>
+      </form>
+      <section class="card">
+        <p class="metric-label">Submission history</p>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Initiative</th><th>Submitted</th><th>ID</th></tr></thead><tbody>${renderSubmissionHistory(submissions)}</tbody></table></div>
+      </section>
+    </div>
+  `;
+}
+
 /* src/public/dashboard/app.js */
 const pending = new Map();
 const state = createDashboardState();
@@ -2610,12 +2969,12 @@ const moduleLoaders = {
   goals: () => Promise.resolve({ render: renderGoals }),
   progress: () => Promise.resolve({ render: renderGoals }),
   categories: () => Promise.resolve({ render: renderCategories }),
-  users: () => Promise.resolve({ render: renderUnavailableModule }),
-  audit: () => Promise.resolve({ render: renderUnavailableModule }),
+  users: () => Promise.resolve({ render: renderUsers }),
+  audit: () => Promise.resolve({ render: renderAudit }),
   budgets: () => Promise.resolve({ render: renderBudgets }),
   conflicts: () => Promise.resolve({ render: renderConflicts }),
-  import: () => Promise.resolve({ render: renderUnavailableModule }),
-  profile: () => Promise.resolve({ render: renderUnavailableModule }),
+  import: () => Promise.resolve({ render: renderImport }),
+  profile: () => Promise.resolve({ render: renderProfile }),
 };
 
 let currentAccess = null;
