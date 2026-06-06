@@ -150,6 +150,19 @@ credentials.
 - Preview result: 2026-06-05 local preview compiled and loaded the homepage and
   `/visualdata` branch revision without page exceptions. Existing Editor page
   does not yet contain the required Visual Data or master-page element IDs.
+- Dashboard preview result: 2026-06-06 `npx wix preview --source local`
+  created preview deployment `https://wix.to/unIgxqg` after local code
+  validation passed. The Editor-created `/dashboard` page is still not synced
+  into `src/pages`; `rg -l "dashboardApp" src/pages` returns no generated page
+  file, so the members-only dashboard route and role matrix remain manual
+  gates until the Wix Editor setup in
+  `docs/operations/wix-dashboard-editor-setup.md` is completed.
+- Dashboard manual gates: confirm `LegacyIdCounters` and `LegacyIdLocks` exist
+  with backend-only permissions; confirm `OPENAI_API_KEY` exists in Wix Secrets
+  Manager if AI report insights are enabled; paste the current generated
+  `src/public/dashboard-embed.html` into the `#dashboardApp` HTML component;
+  confirm `/dashboard` is members-only; do not run live repairs, mutate live
+  CMS data, or publish without explicit approval.
 - Approved by:
 - Published SHA:
 - Production smoke result:

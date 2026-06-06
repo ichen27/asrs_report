@@ -2,9 +2,19 @@ export const DASHBOARD_CHANNEL = 'asrs-dashboard';
 export const DASHBOARD_VERSION = 1;
 export const MAX_MESSAGE_BYTES = 1_000_000;
 
-export function generateRequestId(cryptoProvider = globalThis.crypto) {
+function browserCrypto() {
+  if (typeof crypto !== 'undefined') {
+    return crypto;
+  }
+  return null;
+}
+
+export function generateRequestId(cryptoProvider = browserCrypto()) {
   if (typeof cryptoProvider?.randomUUID === 'function') {
     return cryptoProvider.randomUUID();
+  }
+  if (typeof cryptoProvider?.getRandomValues !== 'function') {
+    throw new Error('CRYPTO_UNAVAILABLE');
   }
 
   const bytes = new Uint8Array(16);
