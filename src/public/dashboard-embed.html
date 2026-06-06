@@ -1,0 +1,919 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+:root {
+  --bg: #f9fafb;
+  --surface: #ffffff;
+  --surface-muted: #f3f4f6;
+  --primary: #e67e22;
+  --primary-hover: #d35400;
+  --text: #111827;
+  --text-muted: #6b7280;
+  --text-light: #9ca3af;
+  --border: #e5e7eb;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+body { line-height: 1.5; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+.app { min-height: 100vh; display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+.sidebar { position: sticky; top: 0; height: 100vh; visibility: visible; pointer-events: auto; background: var(--surface); border-right: 1px solid var(--border); }
+.topbar { height: 64px; display: flex; align-items: center; gap: 24px; padding: 0 32px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.content { padding: 32px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+.button-primary { background: var(--primary); color: var(--text); border: 0; border-radius: 8px; padding: 12px 18px; }
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th { color: var(--text-muted); font-size: 12px; letter-spacing: .08em; text-align: left; }
+.data-table th, .data-table td { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+
+.workspace { min-width: 0; }
+.brand { display: flex; align-items: center; gap: 12px; min-height: 88px; padding: 20px; border-bottom: 1px solid var(--border); }
+.brand-mark { display: grid; place-items: center; min-width: 44px; height: 44px; padding: 0 6px; border-radius: 10px; background: var(--primary); color: var(--text); font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.brand-copy { display: flex; min-width: 0; flex-direction: column; }
+.brand-copy strong, .brand-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand-copy span { color: var(--text-muted); font-size: 12px; }
+.sidebar-nav { height: calc(100vh - 176px); overflow-y: auto; padding: 16px 12px; }
+.nav-group + .nav-group { margin-top: 20px; }
+.nav-group-label { padding: 0 12px 6px; color: var(--text-light); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.nav-items { display: grid; gap: 4px; }
+.nav-item { width: 100%; border: 0; border-radius: 8px; padding: 10px 12px; background: transparent; color: var(--text-muted); text-align: left; }
+.nav-item:hover { background: var(--surface-muted); color: var(--text); }
+.nav-item.active { background: var(--primary); color: var(--text); font-weight: 700; }
+.sidebar-user { position: absolute; right: 0; bottom: 0; left: 0; display: flex; align-items: center; gap: 12px; min-height: 88px; padding: 16px 20px; border-top: 1px solid var(--border); background: var(--surface); }
+.sidebar-user-copy { display: flex; min-width: 0; flex-direction: column; }
+.sidebar-user-copy strong, .sidebar-user-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-user-copy small { color: var(--text-muted); text-transform: capitalize; }
+.avatar { display: inline-grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--surface-muted); color: var(--text); font-size: 13px; font-weight: 700; }
+.sidebar-close, .menu-button { display: none; }
+.sidebar-close { position: absolute; top: 12px; right: 12px; z-index: 1; border: 0; background: transparent; color: var(--text); font-size: 24px; }
+.topbar h1 { flex: 0 0 auto; margin: 0; font-size: 20px; }
+.topbar [data-global-search] { width: min(420px, 100%); margin-left: auto; }
+.icon-button, .menu-button, .account-button { border: 0; background: transparent; color: var(--text); }
+.icon-button { min-width: 40px; min-height: 40px; border-radius: 8px; }
+.account-button { background: var(--surface-muted); }
+
+.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.tab { flex: 0 0 auto; border: 0; border-bottom: 2px solid transparent; padding: 12px 16px; background: transparent; color: var(--text-muted); }
+.tab:hover { color: var(--text); }
+.tab.active, .tab[aria-selected="true"] { border-bottom-color: var(--primary); color: var(--text); font-weight: 700; }
+.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.metric-card { display: grid; gap: 6px; }
+.metric-label { color: var(--text-muted); font-size: 13px; }
+.metric-value { font-size: 28px; font-weight: 700; line-height: 1.2; }
+.metric-detail { color: var(--text-muted); font-size: 12px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.form-field { display: grid; gap: 6px; }
+.form-field-full { grid-column: 1 / -1; }
+.form-field label, .field-label { color: var(--text); font-size: 13px; font-weight: 700; }
+.form-help { color: var(--text-muted); font-size: 12px; }
+input, select, textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); color: var(--text); }
+textarea { min-height: 120px; resize: vertical; }
+input::placeholder, textarea::placeholder { color: var(--text-light); }
+input:disabled, select:disabled, textarea:disabled, button:disabled { cursor: not-allowed; opacity: .6; }
+.field-error { border-left: 3px solid var(--danger); padding-left: 8px; color: var(--text); font-size: 12px; }
+.input-error { border-color: var(--danger); }
+.button, .button-secondary, .button-danger { border: 1px solid var(--border); border-radius: 8px; padding: 11px 18px; background: var(--surface); color: var(--text); }
+.button-primary:hover { background: var(--primary); box-shadow: inset 0 0 0 2px var(--primary-hover); }
+.button-secondary:hover, .button:hover { background: var(--surface-muted); }
+.button-danger { border-color: var(--danger); color: var(--text); }
+.button-danger:hover { background: var(--danger); color: var(--text); }
+.button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+.status-pill { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; color: var(--text); font-size: 12px; font-weight: 700; line-height: 1.4; }
+.status-success { border-color: var(--success); color: var(--text); }
+.status-warning { border-color: var(--warning); color: var(--text); }
+.status-danger { border-color: var(--danger); color: var(--text); }
+.status-neutral { border-color: var(--text-muted); color: var(--text); }
+.modal-root:empty { display: none; }
+.modal-root:not(:empty) { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: var(--text); }
+.modal { width: min(560px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; border-radius: 12px; padding: 24px; background: var(--surface); color: var(--text); }
+.modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.modal-header h2 { margin: 0; }
+.modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+.toast-region { position: fixed; right: 24px; bottom: 24px; z-index: 50; display: grid; width: min(380px, calc(100% - 48px)); gap: 12px; pointer-events: none; }
+.toast { border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 8px; padding: 14px 16px; background: var(--surface); color: var(--text); pointer-events: auto; }
+.toast-success { border-left-color: var(--success); }
+.toast-warning { border-left-color: var(--warning); }
+.toast-danger { border-left-color: var(--danger); }
+.stepper { display: flex; align-items: flex-start; gap: 0; margin: 0; padding: 0; list-style: none; }
+.step { position: relative; flex: 1; display: grid; justify-items: center; gap: 8px; color: var(--text-muted); text-align: center; }
+.step::before { content: ""; position: absolute; top: 15px; right: 50%; left: -50%; height: 2px; background: var(--border); }
+.step:first-child::before { display: none; }
+.step-marker { position: relative; z-index: 1; display: grid; place-items: center; width: 32px; height: 32px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface); }
+.step.active, .step.completed { color: var(--text); }
+.step.active .step-marker { border-color: var(--primary); color: var(--text); }
+.step.completed .step-marker, .step.completed::before { border-color: var(--success); background: var(--success); color: var(--text); }
+.empty-state, .loading-state, .error-state { display: grid; justify-items: center; gap: 12px; min-height: 220px; align-content: center; padding: 32px; color: var(--text-muted); text-align: center; }
+.empty-state h2, .empty-state h3, .error-state h2, .error-state h3 { margin: 0; color: var(--text); }
+.error-state { border-left: 4px solid var(--danger); color: var(--text); }
+.loading-indicator { width: 32px; height: 32px; border: 3px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin .8s linear infinite; }
+.table-wrapper { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.table-wrapper .data-table { min-width: 720px; }
+.data-table tbody tr:hover { background: var(--surface-muted); }
+
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 1024px) {
+  .app { grid-template-columns: 1fr; }
+  .sidebar { position: fixed; z-index: 20; width: 260px; transform: translateX(-100%); visibility: hidden; pointer-events: none; transition: transform .2s ease, visibility 0s linear .2s; }
+  .sidebar.open { transform: translateX(0); visibility: visible; pointer-events: auto; transition-delay: 0s; }
+  .sidebar-close, .menu-button { display: inline-grid; place-items: center; }
+  .brand { padding-right: 52px; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  .topbar { height: auto; min-height: 64px; flex-wrap: wrap; padding: 12px 16px; gap: 12px; }
+  .topbar h1 { flex: 1; }
+  .topbar [data-global-search] { order: 2; width: 100%; margin-left: 0; }
+  .content { padding: 24px 16px; }
+  .metric-grid { grid-template-columns: 1fr; }
+  .form-grid { grid-template-columns: 1fr; }
+  .form-field-full { grid-column: auto; }
+  .button-row, .modal-actions { align-items: stretch; flex-direction: column; }
+  .button-row > *, .modal-actions > * { width: 100%; }
+  .stepper { align-items: stretch; flex-direction: column; gap: 12px; }
+  .step { grid-template-columns: 32px 1fr; justify-items: start; align-items: center; text-align: left; }
+  .step::before { top: -12px; right: auto; bottom: 28px; left: 15px; width: 2px; height: auto; }
+  .modal-root:not(:empty) { align-items: end; padding: 0; }
+  .modal { width: 100%; max-height: calc(100vh - 24px); border-radius: 12px 12px 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  .sidebar { transition-delay: 0s !important; }
+}
+  </style>
+</head>
+<body>
+  <div id="app" class="app" aria-live="polite"></div>
+  <script type="module">
+/* src/public/dashboard-protocol.js */
+const DASHBOARD_CHANNEL = 'asrs-dashboard';
+const DASHBOARD_VERSION = 1;
+const MAX_MESSAGE_BYTES = 1_000_000;
+
+function generateRequestId(cryptoProvider = globalThis.crypto) {
+  if (typeof cryptoProvider?.randomUUID === 'function') {
+    return cryptoProvider.randomUUID();
+  }
+
+  const bytes = new Uint8Array(16);
+  cryptoProvider.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0'));
+
+  return [
+    hex.slice(0, 4).join(''),
+    hex.slice(4, 6).join(''),
+    hex.slice(6, 8).join(''),
+    hex.slice(8, 10).join(''),
+    hex.slice(10).join(''),
+  ].join('-');
+}
+
+function createRequest(
+  action,
+  payload = {},
+  requestId = generateRequestId(),
+) {
+  return {
+    channel: DASHBOARD_CHANNEL,
+    version: DASHBOARD_VERSION,
+    requestId,
+    action,
+    payload,
+  };
+}
+
+function isJsonValue(value, ancestors = new WeakSet()) {
+  if (
+    value === null
+    || typeof value === 'boolean'
+    || typeof value === 'string'
+  ) {
+    return true;
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+
+  if (typeof value !== 'object' || ancestors.has(value)) {
+    return false;
+  }
+
+  ancestors.add(value);
+  let valid;
+
+  if (Array.isArray(value)) {
+    valid = true;
+    for (let index = 0; index < value.length; index += 1) {
+      if (!(index in value) || !isJsonValue(value[index], ancestors)) {
+        valid = false;
+        break;
+      }
+    }
+  } else {
+    const prototype = Object.getPrototypeOf(value);
+    valid = (prototype === Object.prototype || prototype === null)
+      && Reflect.ownKeys(value).every((key) => {
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        return typeof key === 'string'
+          && descriptor.enumerable
+          && 'value' in descriptor
+          && isJsonValue(descriptor.value, ancestors);
+      });
+  }
+
+  ancestors.delete(value);
+  return valid;
+}
+
+function parseRequest(message) {
+  if (
+    !message
+    || typeof message !== 'object'
+    || Array.isArray(message)
+    || message.channel !== DASHBOARD_CHANNEL
+    || message.version !== DASHBOARD_VERSION
+    || typeof message.requestId !== 'string'
+    || message.requestId.length === 0
+    || typeof message.action !== 'string'
+    || message.action.length === 0
+    || !message.payload
+    || typeof message.payload !== 'object'
+    || Array.isArray(message.payload)
+    || !isJsonValue(message)
+  ) {
+    throw new Error('INVALID_REQUEST');
+  }
+
+  let serialized;
+  try {
+    serialized = JSON.stringify(message);
+  } catch {
+    throw new Error('INVALID_REQUEST');
+  }
+
+  if (new TextEncoder().encode(serialized).byteLength > MAX_MESSAGE_BYTES) {
+    throw new Error('PAYLOAD_TOO_LARGE');
+  }
+
+  return message;
+}
+
+function createSuccess(requestId, data) {
+  return {
+    channel: DASHBOARD_CHANNEL,
+    version: DASHBOARD_VERSION,
+    requestId,
+    ok: true,
+    data,
+  };
+}
+
+function createFailure(requestId, code, message) {
+  return {
+    channel: DASHBOARD_CHANNEL,
+    version: DASHBOARD_VERSION,
+    requestId,
+    ok: false,
+    error: { code, message },
+  };
+}
+
+/* src/public/dashboard/navigation.js */
+const NAVIGATION = [
+  {
+    label: 'Main',
+    items: [
+      { id: 'dashboard', label: 'Dashboard' },
+      { id: 'initiatives', label: 'Initiatives', permission: 'initiatives.manage' },
+      { id: 'reports', label: 'Reports', permission: 'reporting.view' },
+      { id: 'surveys', label: 'Surveys', permission: 'surveys.distribute' },
+    ],
+  },
+  {
+    label: 'Analytics',
+    items: [
+      { id: 'goals', label: 'Goals & Scoring', permission: 'goals.manage' },
+      { id: 'progress', label: 'Progress', permission: 'performance.view' },
+      { id: 'categories', label: 'Categories', permission: 'initiatives.manage' },
+    ],
+  },
+  {
+    label: 'Admin',
+    items: [
+      { id: 'users', label: 'User Management', permission: 'users.manage' },
+      { id: 'audit', label: 'Audit Logs', permission: 'audit.view' },
+      { id: 'budgets', label: 'Budgets', permission: 'budgets.manage' },
+      { id: 'conflicts', label: 'Conflicts', permission: 'conflicts.manage' },
+      { id: 'import', label: 'Import', permission: 'import.manage' },
+    ],
+  },
+  {
+    label: 'Account',
+    items: [
+      { id: 'profile', label: 'My Profile' },
+    ],
+  },
+];
+
+function visibleNavigation(permissions = []) {
+  const permissionSet = new Set(Array.isArray(permissions) ? permissions : []);
+
+  return NAVIGATION
+    .map((group) => ({
+      ...group,
+      items: group.items
+        .filter((item) => !item.permission || permissionSet.has(item.permission))
+        .map((item) => ({ ...item })),
+    }))
+    .filter((group) => group.items.length > 0);
+}
+
+/* src/public/dashboard/render.js */
+const ESCAPES = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const SUCCESS_STATUSES = new Set(['active', 'published', 'completed', 'resolved']);
+const WARNING_STATUSES = new Set(['pending', 'generating', 'in review']);
+const DANGER_STATUSES = new Set(['failed', 'deleted', 'rejected']);
+
+function escapeText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ESCAPES[character]);
+}
+
+function formatDate(value) {
+  if (!value) {
+    return '—';
+  }
+
+  let date;
+  try {
+    date = new Date(value);
+  } catch {
+    return String(value);
+  }
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function statusClass(status) {
+  const value = String(status || '').toLowerCase();
+
+  if (SUCCESS_STATUSES.has(value)) {
+    return 'status-success';
+  }
+  if (WARNING_STATUSES.has(value)) {
+    return 'status-warning';
+  }
+  if (DANGER_STATUSES.has(value)) {
+    return 'status-danger';
+  }
+  return 'status-neutral';
+}
+
+/* src/public/dashboard/state.js */
+const INITIAL_MODULE_STATE = {
+  loaded: false,
+  loading: false,
+  requestId: null,
+  data: null,
+  error: null,
+};
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function cloneAndFreeze(value, ancestors = new WeakSet()) {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+
+  if (ancestors.has(value)) {
+    throw new TypeError('INVALID_BRIDGE_VALUE');
+  }
+  ancestors.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      return Object.freeze(value.map((item) => cloneAndFreeze(item, ancestors)));
+    }
+
+    if (value instanceof Error) {
+      const clone = Object.fromEntries(
+        Object.entries(value).map(([key, nestedValue]) => (
+          [key, cloneAndFreeze(nestedValue, ancestors)]
+        )),
+      );
+      clone.name = value.name;
+      clone.message = value.message;
+      if (value.stack !== undefined) {
+        clone.stack = value.stack;
+      }
+      if ('code' in value) {
+        clone.code = cloneAndFreeze(value.code, ancestors);
+      }
+      return Object.freeze(clone);
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError('INVALID_BRIDGE_VALUE');
+    }
+
+    const clone = Object.fromEntries(
+      Object.entries(value).map(([key, nestedValue]) => (
+        [key, cloneAndFreeze(nestedValue, ancestors)]
+      )),
+    );
+    return Object.freeze(clone);
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function createDashboardState() {
+  const modules = new Map();
+
+  function getMutableModule(id) {
+    if (!modules.has(id)) {
+      modules.set(id, { ...INITIAL_MODULE_STATE });
+    }
+
+    return modules.get(id);
+  }
+
+  function getModule(id) {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+
+    return cloneAndFreeze(getMutableModule(id));
+  }
+
+  function startRequest(id, requestId) {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+    if (!isNonEmptyString(requestId)) {
+      throw new TypeError('INVALID_REQUEST_ID');
+    }
+
+    Object.assign(getMutableModule(id), {
+      loading: true,
+      requestId,
+      error: null,
+    });
+  }
+
+  function finishRequest(id, requestId, data) {
+    if (!isNonEmptyString(id) || !isNonEmptyString(requestId)) {
+      return false;
+    }
+
+    const module = modules.get(id);
+    if (!module || !module.loading || module.requestId !== requestId) {
+      return false;
+    }
+
+    Object.assign(module, {
+      loaded: true,
+      loading: false,
+      requestId: null,
+      data: cloneAndFreeze(data),
+      error: null,
+    });
+    return true;
+  }
+
+  function failRequest(id, requestId, error) {
+    if (!isNonEmptyString(id) || !isNonEmptyString(requestId)) {
+      return false;
+    }
+
+    const module = modules.get(id);
+    if (!module || !module.loading || module.requestId !== requestId) {
+      return false;
+    }
+
+    Object.assign(module, {
+      loading: false,
+      requestId: null,
+      error: cloneAndFreeze(error),
+    });
+    return true;
+  }
+
+  function invalidate(id) {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+
+    Object.assign(getMutableModule(id), {
+      loaded: false,
+      loading: false,
+      requestId: null,
+      data: null,
+    });
+  }
+
+  return {
+    getModule,
+    startRequest,
+    finishRequest,
+    failRequest,
+    invalidate,
+  };
+}
+
+/* src/public/dashboard/shell.js */
+const DEFAULT_ACCESS = Object.freeze({
+  email: 'Member',
+  role: 'public',
+});
+
+function normalizedString(value) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+
+  return value.trim();
+}
+
+function normalizedAccess(access) {
+  if (!access || typeof access !== 'object' || Array.isArray(access)) {
+    return DEFAULT_ACCESS;
+  }
+
+  return {
+    displayName: access.displayName,
+    name: access.name,
+    email: access.email || DEFAULT_ACCESS.email,
+    role: access.role || DEFAULT_ACCESS.role,
+  };
+}
+
+function normalizedNavigation(navigation) {
+  if (!Array.isArray(navigation)) {
+    return visibleNavigation();
+  }
+
+  const itemIds = new Set();
+  const groups = [];
+
+  navigation.forEach((group) => {
+    if (!group || typeof group !== 'object' || !Array.isArray(group.items)) {
+      return;
+    }
+
+    const label = normalizedString(group.label);
+    if (!label) {
+      return;
+    }
+
+    const items = [];
+    group.items.forEach((item) => {
+      if (!item || typeof item !== 'object') {
+        return;
+      }
+
+      const id = normalizedString(item.id);
+      const itemLabel = normalizedString(item.label);
+      if (!id || !itemLabel || itemIds.has(id)) {
+        return;
+      }
+
+      itemIds.add(id);
+      items.push({ id, label: itemLabel });
+    });
+
+    if (items.length > 0) {
+      groups.push({ label, items });
+    }
+  });
+
+  return groups.length > 0 ? groups : visibleNavigation();
+}
+
+function initials(access) {
+  const source = access.displayName || access.name || String(access.email).split('@')[0];
+  const parts = String(source).trim().split(/[\s._-]+/).filter(Boolean);
+
+  if (parts.length === 0) {
+    return 'M';
+  }
+
+  return parts.slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('') || 'M';
+}
+
+function renderNavigation(navigation, activeId) {
+  return navigation.map((group) => `
+    <div class="nav-group">
+      <div class="nav-group-label">${escapeText(group.label)}</div>
+      <div class="nav-items">
+        ${group.items.map((item) => {
+    const active = item.id === activeId;
+    return `
+          <button type="button" class="nav-item${active ? ' active' : ''}" data-module="${escapeText(item.id)}"${active ? ' aria-current="page"' : ''}>
+            <span>${escapeText(item.label)}</span>
+          </button>
+        `;
+  }).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+function activeNavigationId(navigation, activeModule) {
+  const candidate = normalizedString(activeModule ?? 'dashboard');
+  if (!candidate) {
+    return null;
+  }
+
+  return navigation.some((group) => group.items.some((item) => item.id === candidate))
+    ? candidate
+    : null;
+}
+
+function pageTitle(navigation, activeId) {
+  const activeItem = navigation
+    .flatMap((group) => group.items)
+    .find((item) => item.id === activeId);
+
+  return activeItem?.label ?? 'Dashboard';
+}
+
+function renderShell(options = {}) {
+  const safeOptions = options && typeof options === 'object' && !Array.isArray(options)
+    ? options
+    : {};
+  const navigation = normalizedNavigation(safeOptions.navigation);
+  const access = normalizedAccess(safeOptions.access);
+  const activeId = activeNavigationId(navigation, safeOptions.activeModule);
+  const avatarText = escapeText(initials(access));
+
+  return `
+    <aside id="dashboard-sidebar" class="sidebar" data-sidebar>
+      <button type="button" class="sidebar-close" data-close-menu aria-controls="dashboard-sidebar" aria-label="Close navigation">×</button>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">ASRS</div>
+        <div class="brand-copy"><strong>ASRS Initiatives</strong><span>Reporting System</span></div>
+      </div>
+      <nav class="sidebar-nav" aria-label="Dashboard navigation">
+        ${renderNavigation(navigation, activeId)}
+      </nav>
+      <div class="sidebar-user">
+        <span class="avatar" aria-hidden="true">${avatarText}</span>
+        <span class="sidebar-user-copy">
+          <strong>${escapeText(access.email)}</strong>
+          <small>${escapeText(access.role)}</small>
+        </span>
+      </div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <button type="button" data-open-menu class="menu-button" aria-controls="dashboard-sidebar" aria-expanded="false" aria-label="Open navigation">☰</button>
+        <h1 data-page-title>${escapeText(pageTitle(navigation, activeId))}</h1>
+        <label class="visually-hidden" for="global-search">Search initiatives and reports</label>
+        <input id="global-search" data-global-search type="search" aria-label="Search initiatives and reports" placeholder="Search initiatives, reports..." />
+        <button type="button" data-notifications class="icon-button" aria-label="Notifications">🔔</button>
+        <button type="button" data-account-menu class="avatar account-button" aria-label="Open account menu">${avatarText}</button>
+      </header>
+      <section class="content" data-content></section>
+      <div class="toast-region" data-toast-region aria-live="polite" aria-atomic="true"></div>
+      <div class="modal-root" data-modal-root></div>
+    </main>
+  `;
+}
+
+/* src/public/dashboard/app.js */
+const pending = new Map();
+const state = createDashboardState();
+const moduleLoaders = {
+  dashboard: () => Promise.resolve({ render: renderDashboardHome }),
+  initiatives: () => Promise.resolve({ render: renderUnavailableModule }),
+  reports: () => Promise.resolve({ render: renderUnavailableModule }),
+  surveys: () => Promise.resolve({ render: renderUnavailableModule }),
+  goals: () => Promise.resolve({ render: renderUnavailableModule }),
+  progress: () => Promise.resolve({ render: renderUnavailableModule }),
+  categories: () => Promise.resolve({ render: renderUnavailableModule }),
+  users: () => Promise.resolve({ render: renderUnavailableModule }),
+  audit: () => Promise.resolve({ render: renderUnavailableModule }),
+  budgets: () => Promise.resolve({ render: renderUnavailableModule }),
+  conflicts: () => Promise.resolve({ render: renderUnavailableModule }),
+  import: () => Promise.resolve({ render: renderUnavailableModule }),
+  profile: () => Promise.resolve({ render: renderUnavailableModule }),
+};
+
+let currentAccess = null;
+let currentModule = 'dashboard';
+let shellHandlersBound = false;
+
+function request(action, payload = {}) {
+  const message = createRequest(action, payload);
+  return new Promise((resolve, reject) => {
+    pending.set(message.requestId, { resolve, reject });
+    window.parent.postMessage(message, '*');
+  });
+}
+
+function contentRoot() {
+  return document.querySelector('[data-content]');
+}
+
+function renderFatalError(error) {
+  const root = document.querySelector('#app');
+  const message = error?.message || 'The dashboard could not start.';
+  if (root) {
+    root.innerHTML = `
+      <section class="content">
+        <div class="error-state">
+          <h2>Dashboard unavailable</h2>
+          <p>${escapeText(message)}</p>
+          <button type="button" class="button-primary" data-retry-start>Retry</button>
+        </div>
+      </section>
+    `;
+  }
+}
+
+function moduleTitle(moduleId) {
+  const navigation = visibleNavigation(currentAccess?.permissions || []);
+  return navigation
+    .flatMap((group) => group.items)
+    .find((item) => item.id === moduleId)?.label || 'Dashboard';
+}
+
+function renderDashboardHome() {
+  return `
+    <div class="card">
+      <p class="metric-label">Operations Console</p>
+      <h2>ASRS dashboard is connected</h2>
+      <p>Use the sidebar to open initiatives, reports, surveys, goals, budgets, users, audit logs, imports, and profile tools.</p>
+    </div>
+  `;
+}
+
+function renderUnavailableModule({ moduleId }) {
+  return `
+    <div class="empty-state">
+      <h2>${escapeText(moduleTitle(moduleId))}</h2>
+      <p>This dashboard module will be wired in the next implementation task.</p>
+    </div>
+  `;
+}
+
+function setSidebarOpen(open) {
+  const sidebar = document.querySelector('[data-sidebar]');
+  const openButton = document.querySelector('[data-open-menu]');
+  if (!sidebar || !openButton) return;
+  sidebar.classList.toggle('open', open);
+  openButton.setAttribute('aria-expanded', String(open));
+  if (open) {
+    document.querySelector('[data-close-menu]')?.focus();
+  } else {
+    openButton.focus();
+  }
+}
+
+function bindShellHandlers() {
+  if (shellHandlersBound) {
+    return;
+  }
+  shellHandlersBound = true;
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target.closest('button');
+    if (!target) return;
+
+    if (target.matches('[data-open-menu]')) {
+      setSidebarOpen(true);
+      return;
+    }
+    if (target.matches('[data-close-menu]')) {
+      setSidebarOpen(false);
+      return;
+    }
+    if (target.matches('[data-account-menu]')) {
+      await request('account.open');
+      return;
+    }
+    if (target.matches('[data-module]')) {
+      await activateModule(target.dataset.module);
+      setSidebarOpen(false);
+    }
+    if (target.matches('[data-retry-start]')) {
+      await start();
+    }
+  });
+}
+
+async function activateModule(moduleId) {
+  if (!moduleLoaders[moduleId]) {
+    return;
+  }
+
+  currentModule = moduleId;
+  const root = contentRoot();
+  if (!root) return;
+
+  const requestId = generateRequestId();
+  state.startRequest(moduleId, requestId);
+  root.innerHTML = '<div class="loading-state"><span class="loading-indicator" aria-hidden="true"></span><span>Loading...</span></div>';
+  document.querySelector('[data-page-title]').textContent = moduleTitle(moduleId);
+  document.querySelectorAll('[data-module]').forEach((button) => {
+    const active = button.dataset.module === moduleId;
+    button.classList.toggle('active', active);
+    if (active) {
+      button.setAttribute('aria-current', 'page');
+    } else {
+      button.removeAttribute('aria-current');
+    }
+  });
+
+  try {
+    const module = await moduleLoaders[moduleId]();
+    const html = await module.render({
+      moduleId,
+      request,
+      state,
+      access: currentAccess,
+      activateModule,
+    });
+    if (state.finishRequest(moduleId, requestId, { rendered: true })) {
+      root.innerHTML = html;
+    }
+  } catch (error) {
+    state.failRequest(moduleId, requestId, error);
+    root.innerHTML = `
+      <div class="error-state">
+        <h2>${escapeText(moduleTitle(moduleId))} failed to load</h2>
+        <p>${escapeText(error?.message || 'The module request failed.')}</p>
+        <button type="button" class="button-secondary" data-module="${escapeText(moduleId)}">Retry</button>
+      </div>
+    `;
+  }
+}
+
+window.addEventListener('message', (event) => {
+  const response = event.data;
+  if (response?.channel !== 'asrs-dashboard' || !pending.has(response.requestId)) {
+    return;
+  }
+  const handlers = pending.get(response.requestId);
+  pending.delete(response.requestId);
+  if (response.ok) {
+    handlers.resolve(response.data);
+  } else {
+    handlers.reject(response.error);
+  }
+});
+
+async function start() {
+  bindShellHandlers();
+  currentAccess = await request('access.get');
+  const root = document.querySelector('#app');
+  root.innerHTML = renderShell({
+    navigation: visibleNavigation(currentAccess?.permissions),
+    activeModule: currentModule,
+    access: currentAccess,
+  });
+  await activateModule(currentModule);
+}
+
+start().catch(renderFatalError);
+  </script>
+</body>
+</html>

@@ -8,6 +8,8 @@
   },
   "scripts": {
     "audit:wix-data": "node tools/audit-wix-data.mjs",
+    "build:dashboard": "node tools/build-dashboard-embed.mjs",
+    "check:dashboard": "npm run build:dashboard && git diff --exit-code -- src/public/dashboard-embed.html",
     "postinstall": "wix sync-types",
     "dev": "wix dev",
     "lint": "eslint .",

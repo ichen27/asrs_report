@@ -1,0 +1,201 @@
+import { createRequest, generateRequestId } from '../dashboard-protocol.js';
+import { visibleNavigation } from './navigation.js';
+import { escapeText } from './render.js';
+import { createDashboardState } from './state.js';
+import { renderShell } from './shell.js';
+
+const pending = new Map();
+const state = createDashboardState();
+const moduleLoaders = {
+  dashboard: () => Promise.resolve({ render: renderDashboardHome }),
+  initiatives: () => Promise.resolve({ render: renderUnavailableModule }),
+  reports: () => Promise.resolve({ render: renderUnavailableModule }),
+  surveys: () => Promise.resolve({ render: renderUnavailableModule }),
+  goals: () => Promise.resolve({ render: renderUnavailableModule }),
+  progress: () => Promise.resolve({ render: renderUnavailableModule }),
+  categories: () => Promise.resolve({ render: renderUnavailableModule }),
+  users: () => Promise.resolve({ render: renderUnavailableModule }),
+  audit: () => Promise.resolve({ render: renderUnavailableModule }),
+  budgets: () => Promise.resolve({ render: renderUnavailableModule }),
+  conflicts: () => Promise.resolve({ render: renderUnavailableModule }),
+  import: () => Promise.resolve({ render: renderUnavailableModule }),
+  profile: () => Promise.resolve({ render: renderUnavailableModule }),
+};
+
+let currentAccess = null;
+let currentModule = 'dashboard';
+let shellHandlersBound = false;
+
+function request(action, payload = {}) {
+  const message = createRequest(action, payload);
+  return new Promise((resolve, reject) => {
+    pending.set(message.requestId, { resolve, reject });
+    window.parent.postMessage(message, '*');
+  });
+}
+
+function contentRoot() {
+  return document.querySelector('[data-content]');
+}
+
+function renderFatalError(error) {
+  const root = document.querySelector('#app');
+  const message = error?.message || 'The dashboard could not start.';
+  if (root) {
+    root.innerHTML = `
+      <section class="content">
+        <div class="error-state">
+          <h2>Dashboard unavailable</h2>
+          <p>${escapeText(message)}</p>
+          <button type="button" class="button-primary" data-retry-start>Retry</button>
+        </div>
+      </section>
+    `;
+  }
+}
+
+function moduleTitle(moduleId) {
+  const navigation = visibleNavigation(currentAccess?.permissions || []);
+  return navigation
+    .flatMap((group) => group.items)
+    .find((item) => item.id === moduleId)?.label || 'Dashboard';
+}
+
+function renderDashboardHome() {
+  return `
+    <div class="card">
+      <p class="metric-label">Operations Console</p>
+      <h2>ASRS dashboard is connected</h2>
+      <p>Use the sidebar to open initiatives, reports, surveys, goals, budgets, users, audit logs, imports, and profile tools.</p>
+    </div>
+  `;
+}
+
+function renderUnavailableModule({ moduleId }) {
+  return `
+    <div class="empty-state">
+      <h2>${escapeText(moduleTitle(moduleId))}</h2>
+      <p>This dashboard module will be wired in the next implementation task.</p>
+    </div>
+  `;
+}
+
+function setSidebarOpen(open) {
+  const sidebar = document.querySelector('[data-sidebar]');
+  const openButton = document.querySelector('[data-open-menu]');
+  if (!sidebar || !openButton) return;
+  sidebar.classList.toggle('open', open);
+  openButton.setAttribute('aria-expanded', String(open));
+  if (open) {
+    document.querySelector('[data-close-menu]')?.focus();
+  } else {
+    openButton.focus();
+  }
+}
+
+function bindShellHandlers() {
+  if (shellHandlersBound) {
+    return;
+  }
+  shellHandlersBound = true;
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target.closest('button');
+    if (!target) return;
+
+    if (target.matches('[data-open-menu]')) {
+      setSidebarOpen(true);
+      return;
+    }
+    if (target.matches('[data-close-menu]')) {
+      setSidebarOpen(false);
+      return;
+    }
+    if (target.matches('[data-account-menu]')) {
+      await request('account.open');
+      return;
+    }
+    if (target.matches('[data-module]')) {
+      await activateModule(target.dataset.module);
+      setSidebarOpen(false);
+    }
+    if (target.matches('[data-retry-start]')) {
+      await start();
+    }
+  });
+}
+
+async function activateModule(moduleId) {
+  if (!moduleLoaders[moduleId]) {
+    return;
+  }
+
+  currentModule = moduleId;
+  const root = contentRoot();
+  if (!root) return;
+
+  const requestId = generateRequestId();
+  state.startRequest(moduleId, requestId);
+  root.innerHTML = '<div class="loading-state"><span class="loading-indicator" aria-hidden="true"></span><span>Loading...</span></div>';
+  document.querySelector('[data-page-title]').textContent = moduleTitle(moduleId);
+  document.querySelectorAll('[data-module]').forEach((button) => {
+    const active = button.dataset.module === moduleId;
+    button.classList.toggle('active', active);
+    if (active) {
+      button.setAttribute('aria-current', 'page');
+    } else {
+      button.removeAttribute('aria-current');
+    }
+  });
+
+  try {
+    const module = await moduleLoaders[moduleId]();
+    const html = await module.render({
+      moduleId,
+      request,
+      state,
+      access: currentAccess,
+      activateModule,
+    });
+    if (state.finishRequest(moduleId, requestId, { rendered: true })) {
+      root.innerHTML = html;
+    }
+  } catch (error) {
+    state.failRequest(moduleId, requestId, error);
+    root.innerHTML = `
+      <div class="error-state">
+        <h2>${escapeText(moduleTitle(moduleId))} failed to load</h2>
+        <p>${escapeText(error?.message || 'The module request failed.')}</p>
+        <button type="button" class="button-secondary" data-module="${escapeText(moduleId)}">Retry</button>
+      </div>
+    `;
+  }
+}
+
+window.addEventListener('message', (event) => {
+  const response = event.data;
+  if (response?.channel !== 'asrs-dashboard' || !pending.has(response.requestId)) {
+    return;
+  }
+  const handlers = pending.get(response.requestId);
+  pending.delete(response.requestId);
+  if (response.ok) {
+    handlers.resolve(response.data);
+  } else {
+    handlers.reject(response.error);
+  }
+});
+
+async function start() {
+  bindShellHandlers();
+  currentAccess = await request('access.get');
+  const root = document.querySelector('#app');
+  root.innerHTML = renderShell({
+    navigation: visibleNavigation(currentAccess?.permissions),
+    activeModule: currentModule,
+    access: currentAccess,
+  });
+  await activateModule(currentModule);
+}
+
+start().catch(renderFatalError);

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { describe, expect, test } from 'vitest';
 import { escapeText, formatDate, statusClass } from '../src/public/dashboard/render.js';
 import { renderShell } from '../src/public/dashboard/shell.js';
@@ -313,5 +314,19 @@ describe('dashboard shell styles', () => {
     expect(styles).not.toMatch(
       /(?:^|[;{]\s*)color:\s*var\(--(?:primary|success|warning|danger)\)/m,
     );
+  });
+});
+
+describe('dashboard embed artifact', () => {
+  test('generated embed is self-contained', async () => {
+    const html = await readFile(
+      new URL('../src/public/dashboard-embed.html', import.meta.url),
+      'utf8',
+    );
+
+    expect(html).toContain('<style>');
+    expect(html).toContain('asrs-dashboard');
+    expect(html).not.toMatch(/<script[^>]+src=/);
+    expect(html).not.toMatch(/<link[^>]+href=/);
   });
 });
