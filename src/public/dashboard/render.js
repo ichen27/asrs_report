@@ -15,7 +15,7 @@ export function escapeText(value) {
 }
 
 export function formatDate(value) {
-  if (value === null || value === undefined || value === '') {
+  if (!value) {
     return '—';
   }
 

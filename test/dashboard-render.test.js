@@ -59,14 +59,8 @@ describe('dashboard render helpers', () => {
     expect(formatDate(new Date(2026, 5, 6, 12))).toBe('Jun 6, 2026');
   });
 
-  test('formats numeric zero as a valid date value', () => {
-    const expected = new Date(0).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-
-    expect(formatDate(0)).toBe(expected);
+  test('formats numeric zero as an absent date', () => {
+    expect(formatDate(0)).toBe('—');
   });
 
   test('returns invalid date input as a string', () => {
