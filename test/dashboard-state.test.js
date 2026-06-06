@@ -26,14 +26,14 @@ describe('dashboard state', () => {
 
   test('records an error for the current request', () => {
     const state = createDashboardState();
-    const error = new Error('request failed');
+    const error = { message: 'request failed', details: { retryable: true } };
     state.startRequest('reports', 'req-1');
 
     expect(state.failRequest('reports', 'req-1', error)).toBe(true);
     expect(state.getModule('reports')).toEqual({
       loaded: false,
       loading: false,
-      requestId: 'req-1',
+      requestId: null,
       data: null,
       error,
     });
@@ -52,7 +52,7 @@ describe('dashboard state', () => {
   test('startRequest clears a prior error', () => {
     const state = createDashboardState();
     state.startRequest('reports', 'req-1');
-    state.failRequest('reports', 'req-1', new Error('request failed'));
+    state.failRequest('reports', 'req-1', { message: 'request failed' });
 
     state.startRequest('reports', 'req-2');
 
@@ -71,7 +71,7 @@ describe('dashboard state', () => {
     expect(state.getModule('initiatives').data).toBeNull();
   });
 
-  test('invalidate preserves an active request and loading state', () => {
+  test('invalidate retires an active request and rejects its response', () => {
     const state = createDashboardState();
     state.startRequest('initiatives', 'req-1');
 
@@ -79,10 +79,149 @@ describe('dashboard state', () => {
 
     expect(state.getModule('initiatives')).toEqual({
       loaded: false,
-      loading: true,
-      requestId: 'req-1',
+      loading: false,
+      requestId: null,
       data: null,
       error: null,
+    });
+    expect(state.finishRequest('initiatives', 'req-1', { initiatives: ['stale'] }))
+      .toBe(false);
+    expect(state.getModule('initiatives').data).toBeNull();
+  });
+
+  test('rejects duplicate success messages after clearing the active token', () => {
+    const state = createDashboardState();
+    state.startRequest('reports', 'req-1');
+
+    expect(state.finishRequest('reports', 'req-1', { reports: ['first'] })).toBe(true);
+    expect(state.finishRequest('reports', 'req-1', { reports: ['duplicate'] })).toBe(false);
+    expect(state.getModule('reports').requestId).toBeNull();
+    expect(state.getModule('reports').data).toEqual({ reports: ['first'] });
+  });
+
+  test('rejects duplicate failure messages after clearing the active token', () => {
+    const state = createDashboardState();
+    state.startRequest('reports', 'req-1');
+
+    expect(state.failRequest('reports', 'req-1', { message: 'first' })).toBe(true);
+    expect(state.failRequest('reports', 'req-1', { message: 'duplicate' })).toBe(false);
+    expect(state.getModule('reports').requestId).toBeNull();
+    expect(state.getModule('reports').error).toEqual({ message: 'first' });
+  });
+
+  test('rejects null terminal tokens when no request is active', () => {
+    const state = createDashboardState();
+    state.getModule('reports');
+
+    expect(state.finishRequest('reports', null, { reports: [] })).toBe(false);
+    expect(state.failRequest('reports', null, { message: 'failure' })).toBe(false);
+  });
+
+  test('unknown module callbacks return false without creating module state', () => {
+    const state = createDashboardState();
+
+    expect(state.finishRequest('unknown', 'req-1', { value: true })).toBe(false);
+    expect(state.failRequest('unknown', 'req-1', { message: 'failure' })).toBe(false);
+
+    expect(state.getModule('unknown')).toEqual({
+      loaded: false,
+      loading: false,
+      requestId: null,
+      data: null,
+      error: null,
+    });
+  });
+
+  test.each([null, undefined, '', '   ', 42, {}, []])(
+    'getModule rejects malformed module ID %j',
+    (id) => {
+      const state = createDashboardState();
+
+      expect(() => state.getModule(id)).toThrow('INVALID_MODULE_ID');
+    },
+  );
+
+  test.each([null, undefined, '', '   ', 42, {}, []])(
+    'startRequest rejects malformed module ID %j',
+    (id) => {
+      const state = createDashboardState();
+
+      expect(() => state.startRequest(id, 'req-1')).toThrow('INVALID_MODULE_ID');
+    },
+  );
+
+  test.each([null, undefined, '', '   ', 42, {}, []])(
+    'startRequest rejects malformed request ID %j',
+    (requestId) => {
+      const state = createDashboardState();
+
+      expect(() => state.startRequest('reports', requestId)).toThrow('INVALID_REQUEST_ID');
+    },
+  );
+
+  test.each([null, undefined, '', '   ', 42, {}, []])(
+    'terminal callbacks reject malformed module ID %j',
+    (id) => {
+      const state = createDashboardState();
+
+      expect(state.finishRequest(id, 'req-1', { reports: [] })).toBe(false);
+      expect(state.failRequest(id, 'req-1', { message: 'failure' })).toBe(false);
+    },
+  );
+
+  test.each([null, undefined, '', '   ', 42, {}, []])(
+    'terminal callbacks reject malformed request ID %j',
+    (requestId) => {
+      const state = createDashboardState();
+      state.startRequest('reports', 'req-1');
+
+      expect(state.finishRequest('reports', requestId, { reports: [] })).toBe(false);
+      expect(state.failRequest('reports', requestId, { message: 'failure' })).toBe(false);
+    },
+  );
+
+  test('returned envelopes and nested data cannot mutate stored state', () => {
+    const state = createDashboardState();
+    const data = {
+      reports: [{ id: 'report-1', tags: ['original'] }],
+    };
+    state.startRequest('reports', 'req-1');
+    state.finishRequest('reports', 'req-1', data);
+    data.reports[0].tags.push('input mutation');
+    const snapshot = state.getModule('reports');
+
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(Object.isFrozen(snapshot.data.reports[0].tags)).toBe(true);
+    expect(() => {
+      snapshot.loaded = false;
+    }).toThrow(TypeError);
+    expect(() => {
+      snapshot.data.reports[0].tags.push('mutated');
+    }).toThrow(TypeError);
+    expect(state.getModule('reports')).toEqual({
+      loaded: true,
+      loading: false,
+      requestId: null,
+      data: { reports: [{ id: 'report-1', tags: ['original'] }] },
+      error: null,
+    });
+  });
+
+  test('input and returned errors cannot mutate stored state', () => {
+    const state = createDashboardState();
+    const error = { message: 'failure', details: { codes: ['E1'] } };
+    state.startRequest('reports', 'req-1');
+    state.failRequest('reports', 'req-1', error);
+
+    error.details.codes.push('E2');
+    const snapshot = state.getModule('reports');
+    expect(Object.isFrozen(snapshot.error.details)).toBe(true);
+    expect(() => {
+      snapshot.error.details.codes.push('E3');
+    }).toThrow(TypeError);
+    expect(state.getModule('reports').error).toEqual({
+      message: 'failure',
+      details: { codes: ['E1'] },
     });
   });
 });

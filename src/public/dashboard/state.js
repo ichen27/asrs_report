@@ -6,10 +6,34 @@ const INITIAL_MODULE_STATE = {
   error: null,
 };
 
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function cloneAndFreeze(value) {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(cloneAndFreeze));
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError('INVALID_BRIDGE_VALUE');
+  }
+
+  const clone = Object.fromEntries(
+    Object.entries(value).map(([key, nestedValue]) => [key, cloneAndFreeze(nestedValue)]),
+  );
+  return Object.freeze(clone);
+}
+
 export function createDashboardState() {
   const modules = new Map();
 
-  function getModule(id) {
+  function getMutableModule(id) {
     if (!modules.has(id)) {
       modules.set(id, { ...INITIAL_MODULE_STATE });
     }
@@ -17,8 +41,23 @@ export function createDashboardState() {
     return modules.get(id);
   }
 
+  function getModule(id) {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+
+    return cloneAndFreeze(getMutableModule(id));
+  }
+
   function startRequest(id, requestId) {
-    Object.assign(getModule(id), {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+    if (!isNonEmptyString(requestId)) {
+      throw new TypeError('INVALID_REQUEST_ID');
+    }
+
+    Object.assign(getMutableModule(id), {
       loading: true,
       requestId,
       error: null,
@@ -26,36 +65,52 @@ export function createDashboardState() {
   }
 
   function finishRequest(id, requestId, data) {
-    const module = getModule(id);
-    if (module.requestId !== requestId) {
+    if (!isNonEmptyString(id) || !isNonEmptyString(requestId)) {
+      return false;
+    }
+
+    const module = modules.get(id);
+    if (!module || !module.loading || module.requestId !== requestId) {
       return false;
     }
 
     Object.assign(module, {
       loaded: true,
       loading: false,
-      data,
+      requestId: null,
+      data: cloneAndFreeze(data),
       error: null,
     });
     return true;
   }
 
   function failRequest(id, requestId, error) {
-    const module = getModule(id);
-    if (module.requestId !== requestId) {
+    if (!isNonEmptyString(id) || !isNonEmptyString(requestId)) {
+      return false;
+    }
+
+    const module = modules.get(id);
+    if (!module || !module.loading || module.requestId !== requestId) {
       return false;
     }
 
     Object.assign(module, {
       loading: false,
-      error,
+      requestId: null,
+      error: cloneAndFreeze(error),
     });
     return true;
   }
 
   function invalidate(id) {
-    Object.assign(getModule(id), {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+
+    Object.assign(getMutableModule(id), {
       loaded: false,
+      loading: false,
+      requestId: null,
       data: null,
     });
   }
