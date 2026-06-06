@@ -3,9 +3,18 @@ import { visibleNavigation } from '../src/public/dashboard/navigation.js';
 
 describe('dashboard navigation', () => {
   test('public members see only dashboard and profile', () => {
-    expect(visibleNavigation([]).flatMap((group) => group.items.map((item) => item.id)))
+    expect(visibleNavigation().flatMap((group) => group.items.map((item) => item.id)))
       .toEqual(['dashboard', 'profile']);
   });
+
+  test.each([null, {}, 42, 'initiatives.manage'])(
+    'malformed permissions %j degrade to public navigation',
+    (permissions) => {
+      expect(visibleNavigation(permissions).flatMap((group) => (
+        group.items.map((item) => item.id)
+      ))).toEqual(['dashboard', 'profile']);
+    },
+  );
 
   test('staff modules follow permission keys', () => {
     const ids = visibleNavigation([
@@ -38,9 +47,21 @@ describe('dashboard navigation', () => {
       'conflicts.manage',
       'import.manage',
     ]).flatMap((group) => group.items.map((item) => item.id));
-    expect(ids).toContain('users');
-    expect(ids).toContain('import');
-    expect(ids).toContain('profile');
+    expect(ids).toEqual([
+      'dashboard',
+      'initiatives',
+      'reports',
+      'surveys',
+      'goals',
+      'progress',
+      'categories',
+      'users',
+      'audit',
+      'budgets',
+      'conflicts',
+      'import',
+      'profile',
+    ]);
   });
 
   test('does not mutate permissions or expose static navigation containers', () => {

@@ -35,7 +35,7 @@ const NAVIGATION = [
 ];
 
 export function visibleNavigation(permissions = []) {
-  const permissionSet = new Set(permissions);
+  const permissionSet = new Set(Array.isArray(permissions) ? permissions : []);
 
   return NAVIGATION
     .map((group) => ({
