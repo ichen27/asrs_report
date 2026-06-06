@@ -94,6 +94,40 @@ The master page needs `#staffMenuButton` and `#memberLoginButton`.
 Page code tolerates absent elements during staged Editor setup, but the page
 will remain incomplete until these elements are added and connected.
 
+## Dashboard Editor Elements
+
+Create a members-only page named `ASRS Dashboard` at `/dashboard`, then add one
+HTML component with element ID `#dashboardApp`. Paste the complete generated
+`src/public/dashboard-embed.html` contents into that component and sync the
+Editor changes back to the repository.
+
+After sync, add the bridge code from
+`docs/operations/wix-dashboard-editor-setup.md` to the generated dashboard page
+code file. Do not create the `src/pages/*` file manually; Wix associates page
+code by generated filename.
+
+## Dashboard Smoke
+
+Run the local iframe smoke harness before Wix preview:
+
+```bash
+npm run build:dashboard
+npm run smoke:dashboard
+```
+
+Open the printed local URL and verify the desktop and mobile layouts. The smoke
+harness uses deterministic local fixtures and must not contain live Wix data or
+credentials.
+
+2026-06-06 local dashboard smoke result:
+
+- Desktop screenshot captured at `/tmp/asrs-dashboard-desktop.png`.
+- Mobile screenshot captured at `/tmp/asrs-dashboard-mobile.png`.
+- Admin fixture rendered all dashboard navigation modules.
+- Browser click-through covered Dashboard, Initiatives, Reports, Surveys,
+  Goals & Scoring, Progress, Categories, User Management, Audit Logs, Budgets,
+  Conflicts, Import, and My Profile with no reported page errors.
+
 ## Promotion
 
 1. Record the candidate commit SHA.

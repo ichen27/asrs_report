@@ -14,6 +14,7 @@
     "dev": "wix dev",
     "lint": "eslint .",
     "repair:wix-data": "node tools/repair-wix-data.mjs",
+    "smoke:dashboard": "node tools/dashboard-smoke.mjs",
     "test": "vitest run"
   }
 }
