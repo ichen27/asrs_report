@@ -44,6 +44,26 @@ import {
   validateDistribution,
   validateTemplate,
 } from '../src/public/dashboard/modules/surveys.js';
+import {
+  goalPayload,
+  goalScoreLabel,
+  progressSeries,
+  renderGoals,
+  validateGoalForm,
+} from '../src/public/dashboard/modules/goals.js';
+import {
+  budgetPayload,
+  budgetTotals,
+  fiscalYearFilter,
+  renderBudgets,
+  validateBudgetForm,
+} from '../src/public/dashboard/modules/budgets.js';
+import {
+  conflictResolutionPayload,
+  conflictStatusLabel,
+  renderConflicts,
+  sanitizeConflictPatch,
+} from '../src/public/dashboard/modules/conflicts.js';
 
 describe('dashboard overview module', () => {
   test('computes dashboard metrics and recent initiatives', () => {
@@ -514,5 +534,117 @@ describe('survey dashboard module', () => {
     expect(html).toContain('data-action="qr-delete"');
     expect(html).toContain('&lt;Spring&gt;');
     expect(html).not.toContain('<Spring>');
+  });
+});
+
+describe('performance dashboard modules', () => {
+  test('validates goals, formats score display, and preserves optimistic timestamps', () => {
+    expect(validateGoalForm({
+      initiative_id: '',
+      goal_name: '',
+      target_metric: '',
+      target_value: '',
+      weight: 0,
+      scoring_method: 'linear',
+    })).toMatchObject({
+      initiative_id: 'Select an initiative.',
+      goal_name: 'Goal name is required.',
+      target_metric: 'Target metric is required.',
+      target_value: 'Target value is required.',
+      weight: 'Weight must be greater than 1 and less than 100.',
+    });
+    expect(goalScoreLabel({ score: 87.4 })).toBe('87.4%');
+    expect(goalPayload({
+      goal_id: 5,
+      initiative_id: 1,
+      goal_name: 'Attendance',
+      target_metric: 'attendance',
+      target_value: 90,
+      current_value: 75,
+      weight: 20,
+      scoring_method: 'linear',
+      updatedAt: '2026-06-01T00:00:00Z',
+    })).toMatchObject({
+      goal_id: 5,
+      expected_updated_at: '2026-06-01T00:00:00Z',
+      current_value: 75,
+    });
+  });
+
+  test('shapes progress-history series by goal', () => {
+    expect(progressSeries({
+      history: [
+        { goal_id: 1, goal_name: 'A', score: 50, created_at: '2026-06-01' },
+        { goal_id: 1, goal_name: 'A', score: 75, created_at: '2026-06-02' },
+      ],
+    })).toEqual([{
+      goalId: 1,
+      goalName: 'A',
+      points: [
+        { date: '2026-06-01', score: 50 },
+        { date: '2026-06-02', score: 75 },
+      ],
+    }]);
+  });
+
+  test('computes budget totals, validates forms, and filters fiscal years', () => {
+    const budgets = [
+      { total: 1000, total_spent: 250, fiscal_year: 2026 },
+      { personnel: 200, equipment: 100, operations: 50, travel: 50, personnel_spent: 25, fiscal_year: 2025 },
+    ];
+    expect(budgetTotals(budgets)).toEqual({ allocated: 1400, spent: 275, remaining: 1125 });
+    expect(fiscalYearFilter({ fiscalYear: '2026', department: 'STEM' })).toEqual({
+      fiscalYear: 2026,
+      department: 'STEM',
+    });
+    expect(validateBudgetForm({ initiativeId: '', fiscalYear: '', personnel: -1 })).toMatchObject({
+      initiativeId: 'Select an initiative.',
+      fiscalYear: 'Fiscal year is required.',
+      personnel: 'Amounts must be non-negative numbers.',
+    });
+    expect(budgetPayload({
+      budgetId: 3,
+      initiativeId: 1,
+      fiscalYear: 2026,
+      department: 'STEM',
+      personnel: 1,
+      equipment: 2,
+      operations: 3,
+      travel: 4,
+    })).toMatchObject({ budgetId: 3, initiativeId: 1, fiscalYear: 2026 });
+  });
+
+  test('builds conflict resolution payloads and sanitizes patches', () => {
+    expect(conflictResolutionPayload({ id: 9, action: 'apply' })).toEqual({
+      conflictLegacyId: 9,
+      action: 'apply',
+    });
+    expect(() => conflictResolutionPayload({ id: 9, action: 'maybe' }))
+      .toThrow('Choose Apply or Reject.');
+    expect(conflictStatusLabel({ status: 'pending' })).toBe('Pending review');
+    expect(sanitizeConflictPatch({ goalName: 'New', _id: 'hidden' })).toEqual({ goalName: 'New' });
+  });
+
+  test('renders goals, budgets, and conflicts safely', async () => {
+    const api = {
+      request: async (action) => {
+        if (action === 'goals.initiatives') return { initiatives: [{ initiative_id: 1, initiative_name: '<Tutoring>' }] };
+        if (action === 'goals.list') return { goals: [{ legacyId: 2, goalName: 'Attendance', score: 80, weight: 20 }], overallScore: 80 };
+        if (action === 'goals.history') return { history: [{ goal_id: 2, goal_name: 'Attendance', score: 80, created_at: '2026-06-01' }] };
+        if (action === 'budgets.performance') return { fiscalYears: [2026], departments: ['STEM'], initiatives: [{ initiative_id: 1, initiative_name: '<Tutoring>', total: 100, total_spent: 25, budgets: [] }] };
+        if (action === 'budgets.list') return { budgets: [{ budget_id: 3, initiative_name: 'Tutoring', fiscal_year: 2026, total: 100, total_spent: 25 }] };
+        if (action === 'conflicts.list') return { conflicts: [{ legacyId: 4, status: 'pending', proposedPatch: { goalName: '<New>' }, serverSnapshot: { goalName: 'Old' } }] };
+        return {};
+      },
+    };
+
+    const html = `${await renderGoals(api)}${await renderBudgets(api)}${await renderConflicts(api)}`;
+    expect(html).toContain('Weighted score');
+    expect(html).toContain('Budget performance');
+    expect(html).toContain('Apply proposal');
+    expect(html).toContain('&lt;Tutoring&gt;');
+    expect(html).toContain('&lt;New&gt;');
+    expect(html).not.toContain('<Tutoring>');
+    expect(html).not.toContain('<New>');
   });
 });

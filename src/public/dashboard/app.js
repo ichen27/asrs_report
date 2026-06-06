@@ -8,6 +8,9 @@ import { renderInitiatives } from './modules/initiatives.js';
 import { renderCategories } from './modules/categories.js';
 import { renderReports } from './modules/reports.js';
 import { renderSurveys } from './modules/surveys.js';
+import { renderGoals } from './modules/goals.js';
+import { renderBudgets } from './modules/budgets.js';
+import { renderConflicts } from './modules/conflicts.js';
 
 const pending = new Map();
 const state = createDashboardState();
@@ -16,13 +19,13 @@ const moduleLoaders = {
   initiatives: () => Promise.resolve({ render: renderInitiatives }),
   reports: () => Promise.resolve({ render: renderReports }),
   surveys: () => Promise.resolve({ render: renderSurveys }),
-  goals: () => Promise.resolve({ render: renderUnavailableModule }),
-  progress: () => Promise.resolve({ render: renderUnavailableModule }),
+  goals: () => Promise.resolve({ render: renderGoals }),
+  progress: () => Promise.resolve({ render: renderGoals }),
   categories: () => Promise.resolve({ render: renderCategories }),
   users: () => Promise.resolve({ render: renderUnavailableModule }),
   audit: () => Promise.resolve({ render: renderUnavailableModule }),
-  budgets: () => Promise.resolve({ render: renderUnavailableModule }),
-  conflicts: () => Promise.resolve({ render: renderUnavailableModule }),
+  budgets: () => Promise.resolve({ render: renderBudgets }),
+  conflicts: () => Promise.resolve({ render: renderConflicts }),
   import: () => Promise.resolve({ render: renderUnavailableModule }),
   profile: () => Promise.resolve({ render: renderUnavailableModule }),
 };

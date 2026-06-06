@@ -2234,6 +2234,371 @@ async function renderSurveys(api) {
   `;
 }
 
+/* src/public/dashboard/modules/goals.js */
+function goalsCollection(value, key = 'goals') {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  return [];
+}
+
+function goalId(goal) {
+  return goal.goal_id ?? goal.legacyId ?? goal.id ?? '';
+}
+
+function goalName(goal) {
+  return goal.goal_name || goal.goalName || goal.name || `Goal ${goalId(goal)}`.trim();
+}
+
+function goalScoreLabel(goal = {}) {
+  const score = Number(goal.score ?? goal.currentScore ?? 0);
+  return `${Number.isFinite(score) ? score.toFixed(1).replace(/\.0$/, '') : '0'}%`;
+}
+
+function validateGoalForm(form = {}) {
+  const errors = {};
+  if (!form.initiative_id) errors.initiative_id = 'Select an initiative.';
+  if (!String(form.goal_name || '').trim()) errors.goal_name = 'Goal name is required.';
+  if (!String(form.target_metric || '').trim()) errors.target_metric = 'Target metric is required.';
+  if (form.target_value === '' || form.target_value == null) errors.target_value = 'Target value is required.';
+  const weight = Number(form.weight);
+  if (!Number.isFinite(weight) || weight <= 1 || weight >= 100) {
+    errors.weight = 'Weight must be greater than 1 and less than 100.';
+  }
+  return errors;
+}
+
+function goalPayload(form = {}) {
+  return {
+    goal_id: form.goal_id ?? form.id,
+    initiative_id: Number(form.initiative_id),
+    goal_name: String(form.goal_name || '').trim(),
+    description: String(form.description || '').trim(),
+    target_metric: String(form.target_metric || '').trim(),
+    target_value: Number(form.target_value),
+    current_value: Number(form.current_value || 0),
+    weight: Number(form.weight),
+    scoring_method: form.scoring_method || 'linear',
+    deadline: form.deadline || null,
+    expected_updated_at: form.expected_updated_at || form.updatedAt || null,
+  };
+}
+
+function progressSeries(historyData = {}) {
+  const rows = goalsCollection(historyData, 'history');
+  const byGoal = new Map();
+  rows.forEach((row) => {
+    const id = row.goal_id ?? row.goalLegacyId ?? row.goalId;
+    if (!byGoal.has(id)) {
+      byGoal.set(id, {
+        goalId: id,
+        goalName: row.goal_name || row.goalName || `Goal ${id}`,
+        points: [],
+      });
+    }
+    byGoal.get(id).points.push({
+      date: row.created_at || row.createdAt || row.date,
+      score: Number(row.score ?? row.overallScore ?? 0),
+    });
+  });
+  return [...byGoal.values()];
+}
+
+function renderGoalRows(goals) {
+  if (goals.length === 0) return '<tr><td colspan="5">No goals are available.</td></tr>';
+  return goals.map((goal) => `
+    <tr>
+      <td>${escapeText(goalName(goal))}</td>
+      <td>${escapeText(goal.targetMetric || goal.target_metric || '')}</td>
+      <td>${escapeText(goalScoreLabel(goal))}</td>
+      <td>${escapeText(goal.weight || 0)}</td>
+      <td>
+        <div class="button-row">
+          <button type="button" class="button" data-action="goal-update" data-id="${escapeText(goalId(goal))}">Update</button>
+          <button type="button" class="button-danger" data-action="goal-delete" data-id="${escapeText(goalId(goal))}">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderProgress(series) {
+  if (series.length === 0) return '<div class="empty-state"><h3>No progress history</h3><p>Snapshots appear after goal updates.</p></div>';
+  return series.map((item) => `
+    <article class="card">
+      <h3>${escapeText(item.goalName)}</h3>
+      <div class="button-row">
+        ${item.points.map((point) => `
+          <span class="status-pill status-neutral">${escapeText(formatDate(point.date))}: ${escapeText(point.score)}%</span>
+        `).join('')}
+      </div>
+    </article>
+  `).join('');
+}
+
+async function renderGoals(api) {
+  const initiativeData = await api.request('goals.initiatives');
+  const initiatives = goalsCollection(initiativeData, 'initiatives');
+  const selected = initiatives[0]?.initiative_id || initiatives[0]?.id || '';
+  const [goalData, historyData] = await Promise.all([
+    selected ? api.request('goals.list', { initiativeId: selected }) : Promise.resolve({ goals: [], overallScore: 0 }),
+    selected ? api.request('goals.history', { initiativeId: selected }) : Promise.resolve({ history: [] }),
+  ]);
+  const goals = goalsCollection(goalData);
+  const series = progressSeries(historyData);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="metric-grid">
+        <article class="card metric-card">
+          <span class="metric-label">Weighted score</span>
+          <strong class="metric-value">${escapeText(goalData.overallScore || 0)}%</strong>
+          <span class="metric-detail">Selected initiative</span>
+        </article>
+        <article class="card metric-card">
+          <span class="metric-label">Goals</span>
+          <strong class="metric-value">${escapeText(goals.length)}</strong>
+          <span class="metric-detail">Tracked outcomes</span>
+        </article>
+      </section>
+      <section class="card">
+        <p class="metric-label">Initiative selection</p>
+        <h2>Goals & Progress</h2>
+        <select data-action="goal-initiative">
+          ${initiatives.map((initiative) => `
+            <option value="${escapeText(initiative.initiative_id || initiative.id)}">${escapeText(initiative.initiative_name || initiative.name)}</option>
+          `).join('')}
+        </select>
+      </section>
+      <section class="card">
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Goal</th><th>Metric</th><th>Score</th><th>Weight</th><th>Actions</th></tr></thead>
+            <tbody>${renderGoalRows(goals)}</tbody>
+          </table>
+        </div>
+      </section>
+      <form class="card form-grid" data-form="goal">
+        <div class="form-field"><label>Goal name<input name="goal_name" /></label></div>
+        <div class="form-field"><label>Target metric<input name="target_metric" /></label></div>
+        <div class="form-field"><label>Target value<input name="target_value" type="number" /></label></div>
+        <div class="form-field"><label>Current value<input name="current_value" type="number" /></label></div>
+        <div class="form-field"><label>Weight<input name="weight" type="number" /></label></div>
+        <div class="form-field"><label>Scoring method<select name="scoring_method"><option>linear</option><option>threshold</option><option>binary</option></select></label></div>
+        <div class="button-row form-field-full"><button type="submit" class="button-primary" data-action="goal-create">Save goal</button></div>
+      </form>
+      <section class="dashboard-overview">${renderProgress(series)}</section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/budgets.js */
+function budgetCollection(value, key = 'budgets') {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  if (value && typeof value === 'object' && Array.isArray(value.initiatives)) return value.initiatives;
+  return [];
+}
+
+function amount(value) {
+  const number = Number(value || 0);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function budgetTotals(budgets = []) {
+  return budgets.reduce((totals, budget) => {
+    const allocated = budget.total ?? amount(budget.personnel) + amount(budget.equipment) + amount(budget.operations) + amount(budget.travel);
+    const spent = budget.total_spent ?? amount(budget.personnel_spent) + amount(budget.equipment_spent) + amount(budget.operations_spent) + amount(budget.travel_spent);
+    totals.allocated += amount(allocated);
+    totals.spent += amount(spent);
+    totals.remaining = totals.allocated - totals.spent;
+    return totals;
+  }, { allocated: 0, spent: 0, remaining: 0 });
+}
+
+function fiscalYearFilter(filter = {}) {
+  return {
+    fiscalYear: filter.fiscalYear ? Number(filter.fiscalYear) : undefined,
+    department: String(filter.department || '').trim() || undefined,
+  };
+}
+
+function validateBudgetForm(form = {}) {
+  const errors = {};
+  if (!form.initiativeId) errors.initiativeId = 'Select an initiative.';
+  if (!form.fiscalYear) errors.fiscalYear = 'Fiscal year is required.';
+  ['personnel', 'equipment', 'operations', 'travel'].forEach((field) => {
+    if (form[field] != null && Number(form[field]) < 0) errors[field] = 'Amounts must be non-negative numbers.';
+  });
+  return errors;
+}
+
+function budgetPayload(form = {}) {
+  return {
+    budgetId: form.budgetId,
+    initiativeId: Number(form.initiativeId),
+    fiscalYear: Number(form.fiscalYear),
+    department: String(form.department || 'General').trim() || 'General',
+    personnel: amount(form.personnel),
+    equipment: amount(form.equipment),
+    operations: amount(form.operations),
+    travel: amount(form.travel),
+  };
+}
+
+function renderBudgetRows(budgets) {
+  if (budgets.length === 0) return '<tr><td colspan="6">No budgets are available.</td></tr>';
+  return budgets.map((budget) => {
+    const totals = budgetTotals([budget]);
+    return `
+      <tr>
+        <td>${escapeText(budget.initiative_name || budget.initiativeName || budget.initiative_id || '')}</td>
+        <td>${escapeText(budget.fiscal_year || budget.fiscalYear || '')}</td>
+        <td>${escapeText(budget.department || 'General')}</td>
+        <td>${escapeText(totals.allocated)}</td>
+        <td>${escapeText(totals.spent)}</td>
+        <td>${escapeText(totals.remaining)}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function renderBudgets(api) {
+  const [performanceData, budgetData] = await Promise.all([
+    api.request('budgets.performance', {}),
+    api.request('budgets.list', {}),
+  ]);
+  const initiatives = budgetCollection(performanceData, 'initiatives');
+  const budgets = budgetCollection(budgetData);
+  const totals = budgetTotals([
+    ...initiatives,
+    ...budgets,
+  ]);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="metric-grid">
+        <article class="card metric-card"><span class="metric-label">Allocated</span><strong class="metric-value">${escapeText(totals.allocated)}</strong><span class="metric-detail">Budget total</span></article>
+        <article class="card metric-card"><span class="metric-label">Spent</span><strong class="metric-value">${escapeText(totals.spent)}</strong><span class="metric-detail">Spend to date</span></article>
+        <article class="card metric-card"><span class="metric-label">Remaining</span><strong class="metric-value">${escapeText(totals.remaining)}</strong><span class="metric-detail">Available funds</span></article>
+      </section>
+      <section class="card">
+        <p class="metric-label">Budget performance</p>
+        <h2>Budget performance</h2>
+        <div class="button-row">
+          ${(performanceData.fiscalYears || []).map((year) => `<button type="button" class="button-secondary" data-filter-year="${escapeText(year)}">${escapeText(year)}</button>`).join('')}
+        </div>
+      </section>
+      <section class="card">
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Initiative</th><th>Fiscal year</th><th>Department</th><th>Allocated</th><th>Spent</th><th>Remaining</th></tr></thead><tbody>${renderBudgetRows(budgets.length ? budgets : initiatives)}</tbody></table></div>
+      </section>
+      <form class="card form-grid" data-form="budget">
+        <div class="form-field"><label>Initiative ID<input name="initiativeId" type="number" /></label></div>
+        <div class="form-field"><label>Fiscal year<input name="fiscalYear" type="number" /></label></div>
+        <div class="form-field"><label>Department<input name="department" /></label></div>
+        <div class="form-field"><label>Personnel<input name="personnel" type="number" /></label></div>
+        <div class="form-field"><label>Equipment<input name="equipment" type="number" /></label></div>
+        <div class="form-field"><label>Operations<input name="operations" type="number" /></label></div>
+        <div class="form-field"><label>Travel<input name="travel" type="number" /></label></div>
+        <div class="button-row form-field-full"><button type="submit" class="button-primary" data-action="budget-save">Save budget</button><button type="button" class="button-secondary" data-action="budget-history">History</button></div>
+      </form>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/conflicts.js */
+const ALLOWED_PATCH_FIELDS = new Set([
+  'goalName',
+  'description',
+  'targetMetric',
+  'targetValue',
+  'currentValue',
+  'weight',
+  'scoringMethod',
+  'deadline',
+]);
+
+function conflictCollection(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.conflicts)) return value.conflicts;
+  return [];
+}
+
+function conflictId(conflict) {
+  return conflict.legacyId ?? conflict.conflictLegacyId ?? conflict.id ?? '';
+}
+
+function sanitizeConflictPatch(patch = {}) {
+  return Object.fromEntries(
+    Object.entries(patch || {}).filter(([key]) => ALLOWED_PATCH_FIELDS.has(key)),
+  );
+}
+
+function conflictResolutionPayload({ id, action } = {}) {
+  if (!id) throw new Error('Conflict id is required.');
+  if (!['apply', 'reject'].includes(action)) throw new Error('Choose Apply or Reject.');
+  return { conflictLegacyId: id, action };
+}
+
+function conflictStatusLabel(conflict = {}) {
+  if (conflict.status === 'pending') return 'Pending review';
+  if (conflict.resolution === 'applied_proposal') return 'Applied';
+  if (conflict.resolution === 'rejected_proposal') return 'Rejected';
+  return conflict.status || 'Unknown';
+}
+
+function renderJsonObject(value) {
+  return escapeText(JSON.stringify(value || {}, null, 2));
+}
+
+function renderConflictCards(conflicts) {
+  if (conflicts.length === 0) return '<div class="empty-state"><h3>No pending conflicts</h3><p>Goal edit conflicts will appear here.</p></div>';
+  return conflicts.map((conflict) => {
+    const patch = sanitizeConflictPatch(conflict.proposedPatch);
+    return `
+      <article class="card">
+        <div class="modal-header">
+          <div>
+            <p class="metric-label">${escapeText(formatDate(conflict.createdAt))}</p>
+            <h2>${escapeText(conflict.initiativeName || `Conflict ${conflictId(conflict)}`)}</h2>
+          </div>
+          <span class="status-pill ${statusClass(conflict.status)}">${escapeText(conflictStatusLabel(conflict))}</span>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <span class="field-label">Proposed patch</span>
+            <pre>${renderJsonObject(patch)}</pre>
+          </div>
+          <div class="form-field">
+            <span class="field-label">Server snapshot</span>
+            <pre>${renderJsonObject(conflict.serverSnapshot)}</pre>
+          </div>
+        </div>
+        <div class="button-row">
+          <button type="button" class="button-primary" data-action="conflict-apply" data-id="${escapeText(conflictId(conflict))}">Apply proposal</button>
+          <button type="button" class="button-danger" data-action="conflict-reject" data-id="${escapeText(conflictId(conflict))}">Reject proposal</button>
+          <button type="button" class="button-secondary" data-action="conflict-delete" data-id="${escapeText(conflictId(conflict))}">Delete record</button>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+async function renderConflicts(api) {
+  const conflictData = await api.request('conflicts.list', { status: 'pending' });
+  const conflicts = conflictCollection(conflictData);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Goal edit conflicts</p>
+        <h2>Conflict review</h2>
+        <p>Compare the proposed patch with the current server snapshot. Apply or reject requires explicit confirmation.</p>
+      </section>
+      ${renderConflictCards(conflicts)}
+    </div>
+  `;
+}
+
 /* src/public/dashboard/app.js */
 const pending = new Map();
 const state = createDashboardState();
@@ -2242,13 +2607,13 @@ const moduleLoaders = {
   initiatives: () => Promise.resolve({ render: renderInitiatives }),
   reports: () => Promise.resolve({ render: renderReports }),
   surveys: () => Promise.resolve({ render: renderSurveys }),
-  goals: () => Promise.resolve({ render: renderUnavailableModule }),
-  progress: () => Promise.resolve({ render: renderUnavailableModule }),
+  goals: () => Promise.resolve({ render: renderGoals }),
+  progress: () => Promise.resolve({ render: renderGoals }),
   categories: () => Promise.resolve({ render: renderCategories }),
   users: () => Promise.resolve({ render: renderUnavailableModule }),
   audit: () => Promise.resolve({ render: renderUnavailableModule }),
-  budgets: () => Promise.resolve({ render: renderUnavailableModule }),
-  conflicts: () => Promise.resolve({ render: renderUnavailableModule }),
+  budgets: () => Promise.resolve({ render: renderBudgets }),
+  conflicts: () => Promise.resolve({ render: renderConflicts }),
   import: () => Promise.resolve({ render: renderUnavailableModule }),
   profile: () => Promise.resolve({ render: renderUnavailableModule }),
 };
