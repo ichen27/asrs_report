@@ -260,5 +260,3 @@ export async function renderDashboard(api) {
     </div>
   `;
 }
-
-export const render = renderDashboard;
