@@ -30,6 +30,20 @@ import {
   validateTrendConfiguration,
   wizardState,
 } from '../src/public/dashboard/modules/reports.js';
+import {
+  createQuestion,
+  distributionPayload,
+  qrCreatePayload,
+  qrDeletePayload,
+  qrDownloadPayload,
+  qrStatusPayload,
+  renderSurveys,
+  surveyTabState,
+  templatePayload,
+  updateQuestionOptions,
+  validateDistribution,
+  validateTemplate,
+} from '../src/public/dashboard/modules/surveys.js';
 
 describe('dashboard overview module', () => {
   test('computes dashboard metrics and recent initiatives', () => {
@@ -369,5 +383,136 @@ describe('report dashboard module', () => {
     expect(html).toContain('data-action="reports-reorder"');
     expect(html).toContain('&lt;Tutoring&gt;');
     expect(html).not.toContain('<Tutoring>');
+  });
+});
+
+describe('survey dashboard module', () => {
+  test('tracks template, submissions, distribution, and QR tabs', () => {
+    expect(surveyTabState({ active: 'qr' })).toEqual({
+      active: 'qr',
+      tabs: ['templates', 'submissions', 'distributions', 'qr'],
+    });
+    expect(surveyTabState({ active: 'unknown' }).active).toBe('templates');
+  });
+
+  test('creates supported question types and edits options', () => {
+    expect(createQuestion('email')).toMatchObject({
+      type: 'email',
+      required: false,
+      question: 'New email question',
+    });
+    expect(createQuestion('select').options).toEqual(['Option 1']);
+    expect(updateQuestionOptions(
+      { type: 'select', options: ['A'] },
+      { action: 'add', value: 'B' },
+    ).options).toEqual(['A', 'B']);
+    expect(updateQuestionOptions(
+      { type: 'select', options: ['A', 'B'] },
+      { action: 'remove', index: 0 },
+    ).options).toEqual(['B']);
+  });
+
+  test('validates required built-in questions and serializes template payloads', () => {
+    const template = {
+      title: 'Spring Survey',
+      initiativeId: 4,
+      questions: [
+        { question: 'Name', type: 'text', builtIn: 'name', required: true },
+        { question: 'Email', type: 'email', builtIn: 'email', required: true },
+        { question: 'Score', type: 'number', required: false },
+      ],
+    };
+
+    expect(validateTemplate({ title: '', questions: [] })).toMatchObject({
+      title: 'Template title is required.',
+      questions: 'Add at least one question.',
+      builtIns: 'Name and email questions are required.',
+    });
+    expect(templatePayload(template)).toMatchObject({
+      title: 'Spring Survey',
+      initiative_id: 4,
+      questions: [
+        { text: { question: 'Name', type: 'text', required: true } },
+        { text: { question: 'Email', type: 'email', required: true } },
+        { text: { question: 'Score', type: 'number', required: false } },
+      ],
+    });
+  });
+
+  test('distribution rejects an end date before the start date and invalid emails', () => {
+    expect(validateDistribution({
+      templateId: 1,
+      title: 'Spring',
+      startDate: '2026-06-10',
+      endDate: '2026-06-01',
+      recipientEmails: ['student@example.org', 'bad email'],
+    })).toMatchObject({
+      endDate: 'End date must be on or after the start date.',
+      recipientEmails: 'Enter valid recipient email addresses.',
+    });
+    expect(distributionPayload({
+      templateId: 1,
+      title: 'Spring',
+      startDate: '2026-06-01',
+      endDate: '2026-06-10',
+      recipientEmails: ['student@example.org'],
+      createdByUserId: 9,
+    })).toEqual({
+      survey_template_id: 1,
+      title: 'Spring',
+      start_date: '2026-06-01',
+      end_date: '2026-06-10',
+      recipient_emails: ['student@example.org'],
+      created_by_user_id: 9,
+    });
+  });
+
+  test('builds QR create, download, status, and delete payloads', () => {
+    expect(qrCreatePayload({
+      qrType: 'survey_template',
+      targetId: 11,
+      description: 'Lobby',
+      expiresAt: '2026-12-31',
+      baseUrl: 'https://example.org',
+    })).toEqual({
+      qrType: 'survey_template',
+      targetId: 11,
+      description: 'Lobby',
+      expiresAt: '2026-12-31',
+      baseUrl: 'https://example.org',
+    });
+    expect(qrDownloadPayload({ qrCodeKey: 'abc', format: 'svg', size: 300 })).toEqual({
+      qrCodeKey: 'abc',
+      format: 'svg',
+      size: 300,
+    });
+    expect(qrStatusPayload({ id: 5, isActive: false })).toEqual({
+      id: 5,
+      patch: { isActive: false },
+    });
+    expect(qrDeletePayload({ id: 5 })).toEqual({ id: 5 });
+  });
+
+  test('renders survey builder, distribution, submissions, and QR workflows safely', async () => {
+    const html = await renderSurveys({
+      request: async (action) => {
+        if (action === 'templates.list') return [{ id: 1, title: '<Spring>', questions: [] }];
+        if (action === 'surveys.list') return { surveys: [{ id: 2, name: 'Submission', email: 'a@example.org' }] };
+        if (action === 'distributions.list') return { distributions: [{ distribution_id: 3, title: 'Open', status: 'active' }] };
+        if (action === 'qr.list') return { qrCodes: [{ qrCodeId: 4, qrCodeKey: 'abc', qrType: 'survey_template', stats: { totalScans: 2 } }] };
+        return {};
+      },
+    });
+
+    expect(html).toContain('Form Builder');
+    expect(html).toContain('Required information');
+    expect(html).toContain('Question type palette');
+    expect(html).toContain('data-action="template-save"');
+    expect(html).toContain('data-action="distribution-create"');
+    expect(html).toContain('data-action="qr-create"');
+    expect(html).toContain('data-action="qr-download"');
+    expect(html).toContain('data-action="qr-delete"');
+    expect(html).toContain('&lt;Spring&gt;');
+    expect(html).not.toContain('<Spring>');
   });
 });

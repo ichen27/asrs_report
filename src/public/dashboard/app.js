@@ -7,6 +7,7 @@ import { renderDashboard } from './modules/dashboard.js';
 import { renderInitiatives } from './modules/initiatives.js';
 import { renderCategories } from './modules/categories.js';
 import { renderReports } from './modules/reports.js';
+import { renderSurveys } from './modules/surveys.js';
 
 const pending = new Map();
 const state = createDashboardState();
@@ -14,7 +15,7 @@ const moduleLoaders = {
   dashboard: () => Promise.resolve({ render: renderDashboard }),
   initiatives: () => Promise.resolve({ render: renderInitiatives }),
   reports: () => Promise.resolve({ render: renderReports }),
-  surveys: () => Promise.resolve({ render: renderUnavailableModule }),
+  surveys: () => Promise.resolve({ render: renderSurveys }),
   goals: () => Promise.resolve({ render: renderUnavailableModule }),
   progress: () => Promise.resolve({ render: renderUnavailableModule }),
   categories: () => Promise.resolve({ render: renderCategories }),
