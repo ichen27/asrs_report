@@ -10,24 +10,52 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function cloneAndFreeze(value) {
+function cloneAndFreeze(value, ancestors = new WeakSet()) {
   if (value === null || typeof value !== 'object') {
     return value;
   }
 
-  if (Array.isArray(value)) {
-    return Object.freeze(value.map(cloneAndFreeze));
-  }
-
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
+  if (ancestors.has(value)) {
     throw new TypeError('INVALID_BRIDGE_VALUE');
   }
+  ancestors.add(value);
 
-  const clone = Object.fromEntries(
-    Object.entries(value).map(([key, nestedValue]) => [key, cloneAndFreeze(nestedValue)]),
-  );
-  return Object.freeze(clone);
+  try {
+    if (Array.isArray(value)) {
+      return Object.freeze(value.map((item) => cloneAndFreeze(item, ancestors)));
+    }
+
+    if (value instanceof Error) {
+      const clone = Object.fromEntries(
+        Object.entries(value).map(([key, nestedValue]) => (
+          [key, cloneAndFreeze(nestedValue, ancestors)]
+        )),
+      );
+      clone.name = value.name;
+      clone.message = value.message;
+      if (value.stack !== undefined) {
+        clone.stack = value.stack;
+      }
+      if ('code' in value) {
+        clone.code = cloneAndFreeze(value.code, ancestors);
+      }
+      return Object.freeze(clone);
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError('INVALID_BRIDGE_VALUE');
+    }
+
+    const clone = Object.fromEntries(
+      Object.entries(value).map(([key, nestedValue]) => (
+        [key, cloneAndFreeze(nestedValue, ancestors)]
+      )),
+    );
+    return Object.freeze(clone);
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 export function createDashboardState() {

@@ -224,4 +224,59 @@ describe('dashboard state', () => {
       details: { codes: ['E1'] },
     });
   });
+
+  test('stores a native Error as an isolated immutable plain snapshot', () => {
+    const state = createDashboardState();
+    const error = new Error('request failed');
+    error.code = 'REPORT_FAILURE';
+    error.details = { retryable: true, causes: ['timeout'] };
+    state.startRequest('reports', 'req-1');
+
+    expect(state.failRequest('reports', 'req-1', error)).toBe(true);
+    error.message = 'caller mutation';
+    error.code = 'MUTATED';
+    error.details.causes.push('caller mutation');
+
+    const snapshot = state.getModule('reports').error;
+    expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype);
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(Object.isFrozen(snapshot.details.causes)).toBe(true);
+    expect(snapshot).toMatchObject({
+      name: 'Error',
+      message: 'request failed',
+      code: 'REPORT_FAILURE',
+      details: { retryable: true, causes: ['timeout'] },
+    });
+    expect(snapshot.stack).toEqual(expect.any(String));
+    expect(() => {
+      snapshot.details.causes.push('snapshot mutation');
+    }).toThrow(TypeError);
+    expect(state.getModule('reports').error).toMatchObject({
+      name: 'Error',
+      message: 'request failed',
+      code: 'REPORT_FAILURE',
+      details: { retryable: true, causes: ['timeout'] },
+    });
+  });
+
+  test('rejects cyclic success data with INVALID_BRIDGE_VALUE', () => {
+    const state = createDashboardState();
+    const data = { reports: [] };
+    data.self = data;
+    state.startRequest('reports', 'req-1');
+
+    expect(() => state.finishRequest('reports', 'req-1', data))
+      .toThrowError(new TypeError('INVALID_BRIDGE_VALUE'));
+  });
+
+  test('rejects cyclic error fields with INVALID_BRIDGE_VALUE', () => {
+    const state = createDashboardState();
+    const error = new Error('request failed');
+    error.details = {};
+    error.details.error = error;
+    state.startRequest('reports', 'req-1');
+
+    expect(() => state.failRequest('reports', 'req-1', error))
+      .toThrowError(new TypeError('INVALID_BRIDGE_VALUE'));
+  });
 });
