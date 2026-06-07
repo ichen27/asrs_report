@@ -4,3 +4,5 @@ node_modules/
 .idea/
 .wix/
 jsconfig.json
+backups/wix/
+.superpowers/

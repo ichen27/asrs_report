@@ -40,12 +40,12 @@ export async function listPublishedReports() {
 }
 
 // Reports for a single initiative (published only by default).
-export async function listReportsByInitiative(legacyId, includeAll = false) {
+export async function listReportsByInitiative(legacyId) {
   const id = Number(legacyId);
   const res = await wixData.query('Reports').eq('initiativeLegacyId', id).limit(1000).find(OPTS);
   const names = await initiativeNameMap();
   const reports = res.items
-    .filter((r) => includeAll || String(r.status || '').toLowerCase() === 'published')
+    .filter((r) => String(r.status || '').toLowerCase() === 'published')
     .map((r) => toDto(r, names[id]))
     .sort((a, b) => a.displayOrder - b.displayOrder);
   return { reports };

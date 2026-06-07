@@ -1,5 +1,6 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -77,20 +78,10 @@ async function findByLegacyId(collection, legacyId) {
   return r.items[0] || null;
 }
 
-async function nextLegacyId(collection) {
-  const r = await wixData
-    .query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const max = r.items.length ? Number(r.items[0].legacyId) : 0;
-  return (Number.isFinite(max) ? max : 0) + 1;
-}
-
 async function writeAudit(entry) {
   // Best-effort audit. Never let logging break the operation.
   try {
-    const legacyId = await nextLegacyId('AuditLog');
+    const legacyId = await allocateLegacyId('AuditLog');
     await wixData.insert(
       'AuditLog',
       {
@@ -146,7 +137,7 @@ async function performGoalUpdate(existing, updates, ctx) {
   await wixData.update('Goals', updatedGoal, { suppressAuth: true });
 
   if (updates.currentValue !== undefined) {
-    const histLegacyId = await nextLegacyId('GoalProgressHistory');
+    const histLegacyId = await allocateLegacyId('GoalProgressHistory');
     await wixData.insert(
       'GoalProgressHistory',
       {
@@ -402,7 +393,7 @@ export async function createConflict(params = {}) {
     };
   }
 
-  const legacyId = await nextLegacyId('GoalEditConflicts');
+  const legacyId = await allocateLegacyId('GoalEditConflicts');
   const record = {
     legacyId,
     goalLegacyId: Number(params.goalLegacyId),

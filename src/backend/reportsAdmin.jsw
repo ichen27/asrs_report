@@ -20,8 +20,16 @@
  ********************************************************************/
 
 import wixData from 'wix-data';
-import { getSecret } from 'wix-secrets-backend';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { mergeForUpdate } from 'backend/data-write';
+import { getOpenAiKey } from 'backend/settings';
+import { loadReportRows } from 'backend/report-data';
+import { allocateLegacyId } from 'backend/legacy-id';
+import {
+  computeTrendData,
+  processReportData,
+  validateTrendConfig,
+} from 'backend/report-engine';
 
 /* ------------------------------------------------------------------ *
  * helpers
@@ -51,15 +59,6 @@ async function requirePermission(key) {
     throw new Error('Forbidden: ' + key);
   }
   return access;
-}
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const top = r.items[0];
-  return (top && typeof top.legacyId === 'number' ? top.legacyId : 0) + 1;
 }
 
 async function findByLegacyId(collection, legacyId) {
@@ -118,7 +117,7 @@ function toReportDto(row, initiativeName) {
  * ------------------------------------------------------------------ */
 
 async function startGenerationLog(payload) {
-  const legacyId = await nextLegacyId('ReportGenerationLogs');
+  const legacyId = await allocateLegacyId('ReportGenerationLogs');
   const inserted = await wixData.insert('ReportGenerationLogs', {
     legacyId,
     initiativeLegacyId: payload.initiativeId,
@@ -136,16 +135,13 @@ async function startGenerationLog(payload) {
 
 async function finishGenerationLog(logRecord, result) {
   if (!logRecord) return;
-  await wixData.update('ReportGenerationLogs', {
-    _id: logRecord._id,
-    legacyId: logRecord.legacyId,
-    initiativeLegacyId: logRecord.initiativeLegacyId,
+  await wixData.update('ReportGenerationLogs', mergeForUpdate(logRecord, {
     status: result.status,
     reportLegacyId: result.reportId || null,
     durationMs: result.durationMs || 0,
     outputRows: result.outputRows || 0,
     errorMessage: result.errorMessage || null,
-  }, { suppressAuth: true });
+  }), { suppressAuth: true });
 }
 
 /* ------------------------------------------------------------------ *
@@ -365,32 +361,8 @@ function buildAiUserPrompt(data) {
   return parts.join('\n');
 }
 
-async function resolveOpenAiKey() {
-  // Prefer AppSettings (legacyId for the openai key row, value field),
-  // fall back to Wix Secrets Manager.
-  try {
-    const r = await wixData.query('AppSettings')
-      .eq('legacyId', 'openai_api_key')
-      .limit(1)
-      .find({ suppressAuth: true });
-    const row = r.items[0];
-    if (row && row.value) {
-      return typeof row.value === 'string' ? row.value : (row.value.value || null);
-    }
-  } catch (e) {
-    // AppSettings legacyId is numeric in some schemas — ignore and fall back
-  }
-  try {
-    const secret = await getSecret('OPENAI_API_KEY');
-    if (secret) return secret;
-  } catch (e) {
-    // not configured
-  }
-  return null;
-}
-
 async function generateReportInsights(data) {
-  const apiKey = await resolveOpenAiKey();
+  const apiKey = await getOpenAiKey();
   if (!apiKey) {
     return { aiGenerated: false, error: 'OpenAI API key not configured' };
   }
@@ -446,7 +418,7 @@ async function generateReportInsights(data) {
  * ------------------------------------------------------------------ */
 async function writeAudit(entry) {
   try {
-    const legacyId = await nextLegacyId('AuditLog');
+    const legacyId = await allocateLegacyId('AuditLog');
     await wixData.insert('AuditLog', {
       legacyId,
       event: entry.event,
@@ -574,11 +546,24 @@ export async function createReport(body = {}) {
       trendVariablesCount: trendVariables.length,
     });
 
-    // Minimal results — report engine pipeline (Node service container) not portable.
-    const metrics = {};
-    const explainability = {};
-    const filteredData = [];
-    const trendData = [];
+    const { rows, attributes } = await loadReportRows({
+      wixData,
+      initiativeLegacyId,
+    });
+    const trendValidation = validateTrendConfig(trendConfig, attributes);
+    if (!trendValidation.valid) {
+      throw new Error(trendValidation.error);
+    }
+    const processed = processReportData(rows, filters, expressions, sorts, attributes);
+    const metrics = processed.metrics;
+    const explainability = processed.explainability;
+    let filteredData = processed.filteredData;
+    const trendData = trendValidation.normalized.enabledCalc
+      ? computeTrendData(filteredData, trendValidation.normalized, {
+        initiativeId: initiativeLegacyId,
+        reportName: body.name || '',
+      })
+      : [];
 
     // optional AI insights
     let aiInsights = null;
@@ -627,8 +612,14 @@ export async function createReport(body = {}) {
       },
       generatedAt: nowIso(),
     };
+    const encodedSnapshot = JSON.stringify(snapshot);
+    if (encodedSnapshot.length > 450000) {
+      filteredData = filteredData.slice(0, 250);
+      snapshot.results.filteredTableData = filteredData;
+      snapshot.results.truncated = true;
+    }
 
-    const legacyId = await nextLegacyId('Reports');
+    const legacyId = await allocateLegacyId('Reports');
     const inserted = await wixData.insert('Reports', {
       legacyId,
       initiativeLegacyId,
@@ -643,10 +634,7 @@ export async function createReport(body = {}) {
 
     // finish generation log (+ AI columns)
     if (logRecord) {
-      await wixData.update('ReportGenerationLogs', {
-        _id: logRecord._id,
-        legacyId: logRecord.legacyId,
-        initiativeLegacyId: logRecord.initiativeLegacyId,
+      await wixData.update('ReportGenerationLogs', mergeForUpdate(logRecord, {
         status: 'completed',
         reportLegacyId: legacyId,
         durationMs: Date.now() - startedAt,
@@ -654,7 +642,7 @@ export async function createReport(body = {}) {
         errorMessage: null,
         aiStatus: aiStatus,
         aiDurationMs: aiDurationMs,
-      }, { suppressAuth: true });
+      }), { suppressAuth: true });
     }
 
     // audit

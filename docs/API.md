@@ -4,6 +4,21 @@ Expected behavior of every Velo backend function, callable from front-end page c
 
 **Modules:** asrs · initiatives · initiativesAdmin · reports · reportsAdmin · surveys · goals · budgets · trends · admin · fields · conflicts · categoriesAdmin · importData · qr
 
+## Stabilized Runtime Conventions
+
+- Wix Data updates merge the stored row before calling `wixData.update()`, so
+  omitted fields are preserved under Wix replacement semantics.
+- New application IDs use the backend-only `LegacyIdCounters` and
+  `LegacyIdLocks` collections through `allocateLegacyId()`. Create those
+  collections before enabling write workflows.
+- Audit rows use the shared `backend/audit` service.
+- OpenAI credentials are read only from Wix Secrets Manager under
+  `OPENAI_API_KEY`; backend APIs never return or persist the raw key.
+- Public report methods always return published reports. Draft access is
+  available only through permission-gated admin methods.
+- Initiative and template deletion use dependency-first cascades for normalized
+  forms, submissions, goals, budgets, reports, trends, memberships, and links.
+
 ---
 
 ## asrs.jsw
@@ -78,9 +93,9 @@ Initiatives backend, ported from TM17 `src/app/api/initiatives/*`. SQLite joins/
 
 ## initiativesAdmin.jsw
 
-Backend module for managing ASRS initiatives, their members, participants, and submission data. Uses `legacyId` integer keys (not Wix `_id`) as the public identifier, manually joins across collections (Wix Data has no joins), and gates all mutations on the `initiatives.manage` permission via `getCurrentAccess`. All queries/writes use `{ suppressAuth: true }`. Audit events are written through `logAudit` from `backend/asrs.jsw`.
+Backend module for managing ASRS initiatives, their members, participants, and submission data. Uses `legacyId` integer keys (not Wix `_id`) as the public identifier, manually joins across collections (Wix Data has no joins), and gates all mutations on the `initiatives.manage` permission via `getCurrentAccess`. All queries/writes use `{ suppressAuth: true }`. Audit events are written through `logAudit` from `backend/audit`.
 
-Several internal helpers (`nextLegacyId`, `getInitiativeByLegacyId`, `getCategoryNameForInitiative`, `countSubmissions`, `getSubmissionsForInitiative`, `computeParticipantCount`, `computeAvgScore`, `getUserByLegacyId`, `safeArray`, `safeObject`, `toInitiativeDto`, `displayValue`) are **not exported** and are documented only where they affect exported behavior.
+Several internal helpers (`getInitiativeByLegacyId`, `getCategoryNameForInitiative`, `countSubmissions`, `getSubmissionsForInitiative`, `computeParticipantCount`, `computeAvgScore`, `getUserByLegacyId`, `safeArray`, `safeObject`, `toInitiativeDto`, `displayValue`) are **not exported** and are documented only where they affect exported behavior.
 
 The shared `toInitiativeDto(row)` shape returned by the list/get/create/update functions is:
 ```
@@ -128,8 +143,8 @@ The shared `toInitiativeDto(row)` shape returned by the list/get/create/update f
 - **Input**: `body` object — `name` (required, trimmed string), `description` (optional string), `attributes` (optional array), `questions` (optional array), `settings` (optional object). Non-array/non-object values fall back to `[]`/`{}`.
 - **Returns**: `{ success: true, initiative: InitiativeDto }`.
 - **Permission**: `initiatives.manage`.
-- **Collections**: reads/writes `Initiatives` (dup-name check, `nextLegacyId`, insert); reads `InitiativeCategories`, `Categories`, `Submissions`, `Goals` for the returned DTO; writes audit log.
-- **Errors/caveats**: throws `Error('Forbidden: initiatives.manage')` without permission; `'Missing required field: name'` (`code='BAD_REQUEST'`) when name is empty; `'Initiative with the same name already exists'` (`code='CONFLICT'`) emulating `UNIQUE(initiative_name)`. `legacyId` assigned via max+1 (`nextLegacyId`), which is not concurrency-safe. Emits `initiative.created` audit event.
+- **Collections**: reads/writes `Initiatives` (dup-name check and insert), allocates through `LegacyIdCounters`/`LegacyIdLocks`, reads `InitiativeCategories`, `Categories`, `Submissions`, `Goals` for the returned DTO, and writes an audit row.
+- **Errors/caveats**: throws `Error('Forbidden: initiatives.manage')` without permission; `'Missing required field: name'` (`code='BAD_REQUEST'`) when name is empty; `'Initiative with the same name already exists'` (`code='CONFLICT'`) emulating `UNIQUE(initiative_name)`. Emits `initiative.created`.
 
 ---
 
@@ -153,7 +168,7 @@ The shared `toInitiativeDto(row)` shape returned by the list/get/create/update f
 - **Returns**: `{ success: true }`.
 - **Permission**: `initiatives.manage`.
 - **Collections**: reads then removes from `Initiatives`; writes audit log.
-- **Errors/caveats**: throws `Error('Forbidden: initiatives.manage')`; `'Initiative not found'` (`code='NOT_FOUND'`). Hard-deletes the `Initiatives` row only — does NOT cascade to `InitiativeMembers`, `Submissions`, `Goals`, or `InitiativeCategories` (orphaned rows remain). Emits `initiative.deleted` audit event.
+- **Errors/caveats**: throws `Error('Forbidden: initiatives.manage')`; `'Initiative not found'` (`code='NOT_FOUND'`). Deletes dependent forms, normalized submissions, goals and histories, budgets and histories, reports and generation logs, trends, memberships, category links, and unreferenced initiative fields before removing the initiative. Emits `initiative.deleted`.
 
 ---
 
@@ -185,7 +200,7 @@ The shared `toInitiativeDto(row)` shape returned by the list/get/create/update f
 - **Input**: `id` (required) initiative `legacyId`; `body` — `email` (required string), `role` (optional, defaults to `'participant'`).
 - **Returns**: `{ success: true, member: { member_id, user_id, first_name, last_name, email, role } }`.
 - **Permission**: `initiatives.manage`.
-- **Collections**: reads `UserProfiles` (email lookup), reads/writes `InitiativeMembers` (dup check, `nextLegacyId`, insert).
+- **Collections**: reads `UserProfiles`, reads/writes `InitiativeMembers`, and allocates the membership ID through the shared allocator.
 - **Errors/caveats**: throws `Error('Forbidden: initiatives.manage')`; `'Email is required'` (`code='BAD_REQUEST'`) if email missing/non-string; `'No user found with email "..."'` (`code='NOT_FOUND'`); `'User is already a member of this initiative'` (`code='CONFLICT'`). Email lookup normalizes to trimmed lowercase with an exact-match query, falling back to a `contains` match to tolerate non-lowercased stored emails. Does NOT create new users — the user must already exist in `UserProfiles`. No audit event is written.
 
 ---
@@ -226,11 +241,11 @@ where `id = r.legacyId`, `initiativeId` is `Number(r.initiativeLegacyId)` or `nu
 
 ### listReportsByInitiative
 
-- **Signature**: `listReportsByInitiative(legacyId, includeAll = false)`
+- **Signature**: `listReportsByInitiative(legacyId)`
 - **Purpose**: Returns the reports for a single initiative (published only by default).
 - **Input**:
   - `legacyId` (required) — the initiative's legacy id; coerced via `Number(legacyId)` and matched against the `initiativeLegacyId` field.
-  - `includeAll` (optional, default `false`) — when `true`, returns reports of any status; when `false`, only `'published'` reports.
+- Only reports with status `published` are returned.
 - **Returns**: `{ reports: ReportDto[] }` — filtered as above and sorted ascending by `displayOrder`.
 - **Permission**: none / read-only (no `getCurrentAccess`; uses `suppressAuth: true`).
 - **Collections**: reads `Reports` (filtered `eq('initiativeLegacyId', id)`, limit 1000) and `Initiatives` (limit 100, via `initiativeNameMap`).
@@ -270,7 +285,7 @@ Velo CLASSIC backend web module porting the TM17_ASRS `/api/reports` endpoints. 
 - **Returns**: `{ success: true, reportId: <legacyId>, _id: <wix _id> }`.
 - **Permission**: `reports.create`
 - **Collections**: reads `Initiatives`, `Submissions`, `Forms`, `FormFields`, `Fields`, `SubmissionValues` (via `computeSummaryAndCharts`); inserts into `Reports`, `ReportGenerationLogs` (and updates it); inserts into `AuditLog` (event `report.created`); may read `AppSettings` and Wix Secrets for the OpenAI key when `includeAiInsights` is set.
-- **Errors/caveats**: Throws `Valid initiativeId is required` (missing/NaN) or `No data found for this initiative` (initiative not found). On any failure, the generation-log row is marked `failed` before the error re-throws. The report-engine pipeline (filters/expressions/sorts/trends) is NOT ported — `metrics`, `explainability`, `filteredTableData`, and `trendData` are stored empty; only `summary` and `chartData` carry real computed values. `reportId` in the snapshot is the synthetic string `RPT-db-<initiativeId>`. AI insights require an OpenAI key (AppSettings `openai_api_key` row or `OPENAI_API_KEY` secret); if absent or the call fails, `aiInsights` is null and `aiStatus` is `failed` but creation still succeeds.
+- **Errors/caveats**: Throws `Valid initiativeId is required` (missing/NaN) or `No data found for this initiative` (initiative not found). On failure, the generation log is marked `failed` before the error rethrows. Filters, expressions, sorting, metrics, explainability, normalized table rows, and configured trends run through the shared report engine. Very large filtered row sets are truncated in the stored snapshot. AI insights use only the `OPENAI_API_KEY` Wix secret; if absent or the call fails, creation still succeeds with `aiInsights: null`.
 
 ### updateReport
 
@@ -319,8 +334,8 @@ Velo CLASSIC backend web module porting the TM17_ASRS `/api/reports` endpoints. 
 - **Input**: `body` object — `reportId` (required, coerce to Number `>= 1`), `regenerate` (optional boolean; when not strictly `true`, valid cached insights are returned without a new call).
 - **Returns**: On success `{ success: true, insights, cached: <boolean> }` (`cached: true` if existing insights returned, `false` if newly generated). On AI failure `{ success: false, code, error }` where `code` is `AI_NOT_CONFIGURED` (key missing) or `AI_UNAVAILABLE`.
 - **Permission**: `reports.create`
-- **Collections**: reads/writes `Reports` (caches insights into `reportData`); reads `AppSettings` and Wix Secrets (`OPENAI_API_KEY`) to resolve the OpenAI key.
-- **Errors/caveats**: Throws `Valid reportId is required` or `Report not found`. Calls OpenAI `gpt-4o` (`response_format: json_object`, temperature 0.4); requires an OpenAI API key from AppSettings `openai_api_key` row or the `OPENAI_API_KEY` secret. Returns a structured failure (not a throw) when the key is missing, the call is non-OK (429 -> "Rate limited" message), or parsing fails. Newly generated insights are only written back when the snapshot already has a `results` object.
+- **Collections**: reads/writes `Reports` (caches insights into `reportData`) and reads the `OPENAI_API_KEY` Wix secret.
+- **Errors/caveats**: Throws `Valid reportId is required` or `Report not found`. Calls OpenAI with JSON response formatting. Returns a structured failure when the secret is missing, the call is non-OK, or parsing fails. Newly generated insights are written only when the snapshot has a `results` object.
 
 ---
 
@@ -454,7 +469,7 @@ Collections referenced: `Submissions`, `SubmissionValues`, `Forms`, `FormFields`
 
 ## goals.jsw
 
-Backend module for managing initiative-scoped goals: CRUD, weighted scoring, optimistic-concurrency conflict capture, and progress-history timelines. All exported functions enforce the `goals.manage` permission via `getCurrentAccess()` (imported from `backend/asrs.jsw`) and throw `Error('Forbidden: goals.manage')` if the caller lacks it. Validation/business failures are returned as `{ error: string }` objects (not thrown). All Wix Data calls use `{ suppressAuth: true }`. Records are keyed by a numeric `legacyId` (not the Wix `_id`), assigned by scanning the collection for the current max + 1.
+Backend module for managing initiative-scoped goals: CRUD, weighted scoring, optimistic-concurrency conflict capture, and progress-history timelines. All exported functions enforce the `goals.manage` permission via `getCurrentAccess()` and throw `Error('Forbidden: goals.manage')` if the caller lacks it. Validation/business failures are returned as `{ error: string }` objects (not thrown). All Wix Data calls use `{ suppressAuth: true }`. Records use numeric `legacyId` values allocated by the shared serialized allocator.
 
 ### listGoals
 
@@ -570,7 +585,7 @@ Budget read/reporting and admin CRUD for initiative budgets. Imports `getCurrent
 - **Returns**: on success `{ success: true, budget }` with the `shapeBudget` projection; on validation failure a `{ error, status }` object (no `success` flag).
 - **Permission**: `budgets.manage` (enforced via `getCurrentAccess`).
 - **Collections**: writes `InitiativeBudgets` and `BudgetHistory`; reads `InitiativeBudgets` (duplicate check), `Initiatives` (name).
-- **Errors/caveats**: throws `Error('Forbidden: budgets.manage')` if the permission is missing. Returns status 400 for missing/invalid fields and 409 if a budget already exists for the same `(initiativeLegacyId, fiscalYear)` — uniqueness is enforced in app code, not the DB. New `legacyId` is computed via a max+1 scan (race-prone). `personnelSpent`/etc. initialize to 0. `changedByUserLegacyId` falls back to `null` if absent on the access object.
+- **Errors/caveats**: throws `Error('Forbidden: budgets.manage')` if the permission is missing. Returns status 400 for missing/invalid fields and 409 if a budget already exists for the same `(initiativeLegacyId, fiscalYear)`; uniqueness is enforced in app code. New IDs use the shared serialized allocator. `personnelSpent` and related spent values initialize to 0.
 
 ### updateBudget(body)
 
@@ -643,7 +658,7 @@ Note: `trendId` and `trendKey` both mirror the stored `trendKey` field; `enabled
 - **Input**: `data` object (required). Recognized fields (all optional within the object): `initiativeLegacyId`, `trendKey` (falls back to `trendId`), `reportId`, `attributes`, `direction`, `magnitude`, `timePeriod`, `enabledDisplay`, `enabledCalc`, `description`. `initiativeLegacyId` and `reportId` are `Number()`-coerced; the boolean flags default to `true` when omitted; other unset fields default to `null`.
 - **Returns**: the mapped, newly inserted trend object.
 - **Permission**: `reporting.view` (via `getCurrentAccess`).
-- **Collections**: reads `Trends` (to compute `nextLegacyId` = max `legacyId` + 1), writes `Trends` (insert).
+- **Collections**: writes `Trends` and allocates IDs through `LegacyIdCounters`/`LegacyIdLocks`.
 - **Errors/caveats**: throws `Error('Forbidden: reporting.view')` if the caller lacks the permission; first `legacyId` on an empty collection is `1`.
 
 ### updateTrend
@@ -670,7 +685,7 @@ Note: `trendId` and `trendKey` both mirror the stored `trendKey` field; `enabled
 
 ## admin.jsw
 
-Wix Velo classic backend web module. All Wix Data calls use `{ suppressAuth: true }`; permissions are enforced via the internal `requirePermission(key)` helper, which calls `getCurrentAccess()` (from `backend/asrs.jsw`) and throws `Forbidden: <key>` if the key is absent. There are no SQL joins — related names are resolved with separate `legacyId` lookups. New `legacyId` values are minted by `nextLegacyId()` (max existing + 1). Most write functions also append a non-fatal `AuditLog` row via `logAudit()` (failures are swallowed and logged to console, never thrown).
+Wix Velo classic backend web module. All Wix Data calls use `{ suppressAuth: true }`; permissions are enforced through `getCurrentAccess()`. There are no SQL joins, so related names are resolved with separate `legacyId` lookups. New IDs use the shared serialized allocator, and audited mutations use `backend/audit`.
 
 ### listRoles
 - **Signature**: `listRoles()`
@@ -838,19 +853,19 @@ Wix Velo classic backend web module. All Wix Data calls use `{ suppressAuth: tru
 - **Signature**: `getSettings()`
 - **Purpose**: Returns masked OpenAI configuration status.
 - **Input**: none.
-- **Returns**: `{ openai_configured: boolean, openai_source: 'database' | 'none', openai_key_hint: string | null }` (hint is `sk-...<last 4>`).
+- **Returns**: `{ openai_configured: boolean, openai_source: 'wix-secrets' | 'none', openai_key_hint: null }`.
 - **Permission**: `users.manage` (the original `admin.manage` was remapped to `users.manage`).
-- **Collections**: reads `AppSettings`.
-- **Errors/caveats**: throws `Forbidden: users.manage`. The key is located by scanning all `AppSettings` rows for `value.settingKey === 'openai_api_key'`. For real OpenAI calls, `wix-secrets-backend` is recommended over this storage.
+- **Collections**: reads Wix Secrets Manager through `backend/settings`.
+- **Errors/caveats**: throws `Forbidden: users.manage`. The raw key is never returned.
 
 ### updateSettings
 - **Signature**: `updateSettings(body)`
-- **Purpose**: Updates app settings — currently the OpenAI API key (set, update, or clear).
-- **Input**: `body` — `openai_api_key` (string, optional). A non-empty value upserts the key; an empty string removes the stored row; omitting the field is a no-op.
-- **Returns**: `{ success: true }`.
+- **Purpose**: Rejects API-key updates through a web method.
+- **Input**: ignored.
+- **Returns**: never returns successfully.
 - **Permission**: `users.manage`
-- **Collections**: reads/writes/removes `AppSettings`.
-- **Errors/caveats**: throws `Forbidden: users.manage`. Stores the raw key in plaintext inside the `AppSettings` row's `value` object (`{ settingKey, raw }`); `wix-secrets-backend` is the recommended store per the module caveats. No audit entry is written.
+- **Collections**: none.
+- **Errors/caveats**: throws `Forbidden: users.manage` or an error with code `WIX_SECRET_REQUIRED`, instructing administrators to update Wix Secrets Manager.
 
 ---
 
@@ -876,7 +891,7 @@ Manages field definitions and their select/multiselect options. Imports `getCurr
 - **Returns**: the created `Field` shape (same as `getFields` items) including `fieldOptions`.
 - **Permission**: `initiatives.manage`.
 - **Collections**: reads/writes `Fields`, `FieldOptions`; reads `Initiatives`; writes `AuditLog` (`field.created`).
-- **Errors/caveats**: throws `Forbidden: initiatives.manage`; `Missing required fields...`; `Invalid fieldType...`; `Invalid scope...`; `initiativeLegacyId is required when scope is initiative_specific`; `Field with key '<key>' already exists` (duplicate `fieldKey`). `legacyId`s assigned by sequential max-lookup (`nextLegacyId`), so not concurrency-safe. Each option's `displayLabel` defaults to its `value`, `displayOrder` = array index.
+- **Errors/caveats**: throws `Forbidden: initiatives.manage`; `Missing required fields...`; `Invalid fieldType...`; `Invalid scope...`; `initiativeLegacyId is required when scope is initiative_specific`; or a duplicate `fieldKey` error. Field and option IDs use the shared serialized allocator. Each option's `displayLabel` defaults to its `value`.
 
 ### updateField
 
@@ -912,9 +927,9 @@ Manages field definitions and their select/multiselect options. Imports `getCurr
 
 ## conflicts.jsw
 
-Backend module for managing goal-edit conflict records (optimistic-concurrency failures on `Goals`). All exported functions are gated by the `conflicts.manage` permission via `getCurrentAccess()` from `backend/asrs.jsw`. All Wix Data calls use `{ suppressAuth: true }`. Helper functions (`normalizePatch`, `findByLegacyId`, `nextLegacyId`, `writeAudit`, `performGoalUpdate`, etc.) are internal and not exported.
+Backend module for managing goal-edit conflict records (optimistic-concurrency failures on `Goals`). All exported functions are gated by the `conflicts.manage` permission via `getCurrentAccess()`. All Wix Data calls use `{ suppressAuth: true }`. Helper functions such as `normalizePatch`, `findByLegacyId`, `writeAudit`, and `performGoalUpdate` are internal.
 
-Records are addressed by an integer `legacyId` (not the Wix `_id`). `nextLegacyId` derives the next id by querying the max existing `legacyId` per collection. Patches are normalized through `normalizePatch`, which maps legacy snake_case keys to camelCase and filters to the allowed Goals fields: `goalName`, `description`, `targetMetric`, `targetValue`, `currentValue`, `weight`, `scoringMethod`, `deadline`.
+Records are addressed by an integer `legacyId` (not the Wix `_id`) allocated through the shared serialized allocator. Patches are normalized through `normalizePatch`, which maps legacy snake_case keys to camelCase and filters to the allowed Goals fields.
 
 ### listConflicts
 
@@ -1037,7 +1052,7 @@ Backend module ported from TM17_ASRS Next.js routes `categories/[id]` (GET/PUT/D
 - **Returns**: `{ success: true, message: 'Reassigned <n> initiatives and deleted category' }`
 - **Permission**: `initiatives.manage`
 - **Collections**: reads `Categories`, `InitiativeCategories`; writes (inserts/removes) `InitiativeCategories`; writes (removes from) `Categories`; best-effort writes `AuditLog` (events `category.reassigned` then `category.deleted`).
-- **Errors/caveats**: throws `Error('Invalid reassign_to_category_id')` if the target is falsy, NaN, or equal to the source id; throws `Error('Source category not found')` / `Error('Target category not found')`. Implements SQL "INSERT OR IGNORE" semantics by checking existing target links via a `Set` before inserting; new link `legacyId`s are assigned from a monotonic cursor starting at `nextLegacyId('InitiativeCategories')`. The `reassigned` count increments for every source link (including skipped duplicates). Source links are queried/removed with a 1000-row cap; deletes/inserts are sequential (no transaction).
+- **Errors/caveats**: throws for an invalid target or missing source/target category. Implements SQL "INSERT OR IGNORE" semantics by checking existing target links before inserting; new link IDs use the shared serialized allocator. Deletes and inserts are sequential because Wix Data does not provide a cross-collection transaction here.
 
 ---
 
@@ -1079,7 +1094,7 @@ Velo classic backend module ported from TM17_ASRS `admin/import/route.js` + `lib
 - **Returns** (success): `{ success: true, totalRows, inserted, updated, skipped, validationErrors: string[] }` (`skipped` includes validation-rejected rows; `validationErrors` merges validation + per-row insert errors). On validation failure under `conflictMode='fail'`: `{ success: false, error: 'Validation failed', validationErrors, inserted: 0, updated: 0, skipped: 0, errors: number }`. On insert failure: `{ success: false, error: 'Insert failed: ...', inserted: 0, updated: 0, skipped: 0, errors: 1 }`.
 - **Permission**: `import.manage`.
 - **Collections**: Reads FK reference collections for existence checks (`Initiatives`, `Categories`, `Fields`, `Submissions`, `Forms`, `UserProfiles`); reads the target collection to preload unique keys (upsert/skip); inserts/updates the target collection; writes a best-effort `AuditLog` entry (`event: 'import.executed'`).
-- **Errors/caveats**: Throws on invalid `table`, invalid `conflictMode`, missing `columnMapping`, missing row source, or `rows.length > MAX_ROWS`. Throws an error with `code: 'PREVIEW_TOKEN_MISMATCH'` if `previewToken` does not match. FK existence is enforced only for ref collections that preload successfully. `legacyId` is auto-assigned per collection via max+1; upsert never overwrites an existing `legacyId`. Under `conflictMode='fail'`, an insert error rethrows; otherwise errors are collected and the row is counted as skipped.
+- **Errors/caveats**: Throws on invalid `table`, invalid `conflictMode`, missing `columnMapping`, missing row source, or `rows.length > MAX_ROWS`. Throws `PREVIEW_TOKEN_MISMATCH` if the token differs. FK existence is enforced only for reference collections that preload successfully. New IDs use the shared serialized allocator; upsert never overwrites an existing `legacyId`.
 
 ### DEFAULT_IMPORT_ORDER
 

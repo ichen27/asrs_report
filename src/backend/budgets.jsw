@@ -1,5 +1,8 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { assertPermission } from 'backend/authorization';
+import { mergeForUpdate } from 'backend/data-write';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 /* ------------------------------------------------------------------ *
  * Helpers
@@ -15,17 +18,6 @@ function parsePositiveInteger(value) {
   if (!Number.isFinite(parsed) || Number.isNaN(parsed)) return null;
   const integer = Math.trunc(parsed);
   return integer > 0 ? integer : null;
-}
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const max = r.items.length && Number.isFinite(Number(r.items[0].legacyId))
-    ? Number(r.items[0].legacyId)
-    : 0;
-  return max + 1;
 }
 
 async function getInitiativeByLegacyId(legacyId) {
@@ -85,6 +77,7 @@ async function buildInitiativeNameMap(initiativeLegacyIds) {
  * Read-only (no permission gate).
  */
 export async function getBudgetDrilldown(initiativeId) {
+  assertPermission(await getCurrentAccess(), 'performance.view');
   const id = Number(initiativeId);
 
   const budgetsRes = await wixData.query('InitiativeBudgets')
@@ -164,6 +157,7 @@ export async function getBudgetDrilldown(initiativeId) {
  * Read-only (no permission gate).
  */
 export async function getBudgetPerformance({ fiscalYear, department } = {}) {
+  assertPermission(await getCurrentAccess(), 'performance.view');
   // All budgets (optionally filtered)
   let budgetQuery = wixData.query('InitiativeBudgets').limit(1000);
   if (fiscalYear) budgetQuery = budgetQuery.eq('fiscalYear', Number(fiscalYear));
@@ -260,6 +254,7 @@ export async function getBudgetPerformance({ fiscalYear, department } = {}) {
  * Read-only (no permission gate).
  */
 export async function listBudgets({ initiativeId, fiscalYear, department } = {}) {
+  assertPermission(await getCurrentAccess(), 'budgets.manage');
   const initId = parsePositiveInteger(initiativeId);
   const fy = parsePositiveInteger(fiscalYear);
   const dept = String(department || '').trim();
@@ -295,6 +290,7 @@ export async function listBudgets({ initiativeId, fiscalYear, department } = {})
  * Read-only (no permission gate).
  */
 export async function getBudgetHistory(budgetId) {
+  assertPermission(await getCurrentAccess(), 'budgets.manage');
   const id = parsePositiveInteger(budgetId);
   if (!id) return { success: true, history: [] };
 
@@ -371,7 +367,7 @@ export async function createBudget(body = {}) {
   }
 
   const now = new Date().toISOString();
-  const budgetLegacyId = await nextLegacyId('InitiativeBudgets');
+  const budgetLegacyId = await allocateLegacyId('InitiativeBudgets');
 
   const inserted = await wixData.insert('InitiativeBudgets', {
     legacyId: budgetLegacyId,
@@ -390,7 +386,7 @@ export async function createBudget(body = {}) {
     updatedAt: now,
   }, { suppressAuth: true });
 
-  const historyLegacyId = await nextLegacyId('BudgetHistory');
+  const historyLegacyId = await allocateLegacyId('BudgetHistory');
   await wixData.insert('BudgetHistory', {
     legacyId: historyLegacyId,
     budgetLegacyId,
@@ -448,9 +444,7 @@ export async function updateBudget(body = {}) {
 
   const now = new Date().toISOString();
 
-  const updated = await wixData.update('InitiativeBudgets', {
-    _id: existing._id,
-    legacyId: existing.legacyId,
+  const updated = await wixData.update('InitiativeBudgets', mergeForUpdate(existing, {
     initiativeLegacyId: initiativeId,
     fiscalYear,
     department,
@@ -458,16 +452,10 @@ export async function updateBudget(body = {}) {
     equipment,
     operations,
     travel,
-    // preserve spent values + createdAt
-    personnelSpent: existing.personnelSpent || 0,
-    equipmentSpent: existing.equipmentSpent || 0,
-    operationsSpent: existing.operationsSpent || 0,
-    travelSpent: existing.travelSpent || 0,
-    createdAt: existing.createdAt,
     updatedAt: now,
-  }, { suppressAuth: true });
+  }), { suppressAuth: true });
 
-  const historyLegacyId = await nextLegacyId('BudgetHistory');
+  const historyLegacyId = await allocateLegacyId('BudgetHistory');
   await wixData.insert('BudgetHistory', {
     legacyId: historyLegacyId,
     budgetLegacyId: budgetId,

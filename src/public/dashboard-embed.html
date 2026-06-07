@@ -1,0 +1,3159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+:root {
+  --bg: #f9fafb;
+  --surface: #ffffff;
+  --surface-muted: #f3f4f6;
+  --primary: #e67e22;
+  --primary-hover: #d35400;
+  --text: #111827;
+  --text-muted: #6b7280;
+  --text-light: #9ca3af;
+  --border: #e5e7eb;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+body { line-height: 1.5; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+.app { min-height: 100vh; display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+.sidebar { position: sticky; top: 0; height: 100vh; visibility: visible; pointer-events: auto; background: var(--surface); border-right: 1px solid var(--border); }
+.topbar { height: 64px; display: flex; align-items: center; gap: 24px; padding: 0 32px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.content { padding: 32px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+.button-primary { background: var(--primary); color: var(--text); border: 0; border-radius: 8px; padding: 12px 18px; }
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th { color: var(--text-muted); font-size: 12px; letter-spacing: .08em; text-align: left; }
+.data-table th, .data-table td { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+
+.workspace { min-width: 0; }
+.brand { display: flex; align-items: center; gap: 12px; min-height: 88px; padding: 20px; border-bottom: 1px solid var(--border); }
+.brand-mark { display: grid; place-items: center; min-width: 44px; height: 44px; padding: 0 6px; border-radius: 10px; background: var(--primary); color: var(--text); font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+.brand-copy { display: flex; min-width: 0; flex-direction: column; }
+.brand-copy strong, .brand-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand-copy span { color: var(--text-muted); font-size: 12px; }
+.sidebar-nav { height: calc(100vh - 176px); overflow-y: auto; padding: 16px 12px; }
+.nav-group + .nav-group { margin-top: 20px; }
+.nav-group-label { padding: 0 12px 6px; color: var(--text-light); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.nav-items { display: grid; gap: 4px; }
+.nav-item { width: 100%; border: 0; border-radius: 8px; padding: 10px 12px; background: transparent; color: var(--text-muted); text-align: left; }
+.nav-item:hover { background: var(--surface-muted); color: var(--text); }
+.nav-item.active { background: var(--primary); color: var(--text); font-weight: 700; }
+.sidebar-user { position: absolute; right: 0; bottom: 0; left: 0; display: flex; align-items: center; gap: 12px; min-height: 88px; padding: 16px 20px; border-top: 1px solid var(--border); background: var(--surface); }
+.sidebar-user-copy { display: flex; min-width: 0; flex-direction: column; }
+.sidebar-user-copy strong, .sidebar-user-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-user-copy small { color: var(--text-muted); text-transform: capitalize; }
+.avatar { display: inline-grid; flex: 0 0 auto; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--surface-muted); color: var(--text); font-size: 13px; font-weight: 700; }
+.sidebar-close, .menu-button { display: none; }
+.sidebar-close { position: absolute; top: 12px; right: 12px; z-index: 1; border: 0; background: transparent; color: var(--text); font-size: 24px; }
+.topbar h1 { flex: 0 0 auto; margin: 0; font-size: 20px; }
+.topbar [data-global-search] { width: min(420px, 100%); margin-left: auto; }
+.icon-button, .menu-button, .account-button { border: 0; background: transparent; color: var(--text); }
+.icon-button { min-width: 40px; min-height: 40px; border-radius: 8px; }
+.account-button { background: var(--surface-muted); }
+
+.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.tab { flex: 0 0 auto; border: 0; border-bottom: 2px solid transparent; padding: 12px 16px; background: transparent; color: var(--text-muted); }
+.tab:hover { color: var(--text); }
+.tab.active, .tab[aria-selected="true"] { border-bottom-color: var(--primary); color: var(--text); font-weight: 700; }
+.metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.metric-card { display: grid; gap: 6px; }
+.metric-label { color: var(--text-muted); font-size: 13px; }
+.metric-value { font-size: 28px; font-weight: 700; line-height: 1.2; }
+.metric-detail { color: var(--text-muted); font-size: 12px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.form-field { display: grid; gap: 6px; }
+.form-field-full { grid-column: 1 / -1; }
+.form-field label, .field-label { color: var(--text); font-size: 13px; font-weight: 700; }
+.form-help { color: var(--text-muted); font-size: 12px; }
+input, select, textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); color: var(--text); }
+textarea { min-height: 120px; resize: vertical; }
+input::placeholder, textarea::placeholder { color: var(--text-light); }
+input:disabled, select:disabled, textarea:disabled, button:disabled { cursor: not-allowed; opacity: .6; }
+.field-error { border-left: 3px solid var(--danger); padding-left: 8px; color: var(--text); font-size: 12px; }
+.input-error { border-color: var(--danger); }
+.button, .button-secondary, .button-danger { border: 1px solid var(--border); border-radius: 8px; padding: 11px 18px; background: var(--surface); color: var(--text); }
+.button-primary:hover { background: var(--primary); box-shadow: inset 0 0 0 2px var(--primary-hover); }
+.button-secondary:hover, .button:hover { background: var(--surface-muted); }
+.button-danger { border-color: var(--danger); color: var(--text); }
+.button-danger:hover { background: var(--danger); color: var(--text); }
+.button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+.status-pill { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; color: var(--text); font-size: 12px; font-weight: 700; line-height: 1.4; }
+.status-success { border-color: var(--success); color: var(--text); }
+.status-warning { border-color: var(--warning); color: var(--text); }
+.status-danger { border-color: var(--danger); color: var(--text); }
+.status-neutral { border-color: var(--text-muted); color: var(--text); }
+.modal-root:empty { display: none; }
+.modal-root:not(:empty) { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: var(--text); }
+.modal { width: min(560px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; border-radius: 12px; padding: 24px; background: var(--surface); color: var(--text); }
+.modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.modal-header h2 { margin: 0; }
+.modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+.toast-region { position: fixed; right: 24px; bottom: 24px; z-index: 50; display: grid; width: min(380px, calc(100% - 48px)); gap: 12px; pointer-events: none; }
+.toast { border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 8px; padding: 14px 16px; background: var(--surface); color: var(--text); pointer-events: auto; }
+.toast-success { border-left-color: var(--success); }
+.toast-warning { border-left-color: var(--warning); }
+.toast-danger { border-left-color: var(--danger); }
+.stepper { display: flex; align-items: flex-start; gap: 0; margin: 0; padding: 0; list-style: none; }
+.step { position: relative; flex: 1; display: grid; justify-items: center; gap: 8px; color: var(--text-muted); text-align: center; }
+.step::before { content: ""; position: absolute; top: 15px; right: 50%; left: -50%; height: 2px; background: var(--border); }
+.step:first-child::before { display: none; }
+.step-marker { position: relative; z-index: 1; display: grid; place-items: center; width: 32px; height: 32px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface); }
+.step.active, .step.completed { color: var(--text); }
+.step.active .step-marker { border-color: var(--primary); color: var(--text); }
+.step.completed .step-marker, .step.completed::before { border-color: var(--success); background: var(--success); color: var(--text); }
+.empty-state, .loading-state, .error-state { display: grid; justify-items: center; gap: 12px; min-height: 220px; align-content: center; padding: 32px; color: var(--text-muted); text-align: center; }
+.empty-state h2, .empty-state h3, .error-state h2, .error-state h3 { margin: 0; color: var(--text); }
+.error-state { border-left: 4px solid var(--danger); color: var(--text); }
+.loading-indicator { width: 32px; height: 32px; border: 3px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin .8s linear infinite; }
+.table-wrapper { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.table-wrapper .data-table { min-width: 720px; }
+.data-table tbody tr:hover { background: var(--surface-muted); }
+.dashboard-overview { display: grid; gap: 24px; }
+.dashboard-overview > .card:first-child { display: grid; gap: 12px; }
+.notification-drawer { display: grid; gap: 12px; }
+.notification-drawer .toast { position: static; width: 100%; }
+
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 1024px) {
+  .app { grid-template-columns: 1fr; }
+  .sidebar { position: fixed; z-index: 20; width: 260px; transform: translateX(-100%); visibility: hidden; pointer-events: none; transition: transform .2s ease, visibility 0s linear .2s; }
+  .sidebar.open { transform: translateX(0); visibility: visible; pointer-events: auto; transition-delay: 0s; }
+  .sidebar-close, .menu-button { display: inline-grid; place-items: center; }
+  .brand { padding-right: 52px; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  .topbar { height: auto; min-height: 64px; flex-wrap: wrap; padding: 12px 16px; gap: 12px; }
+  .topbar h1 { flex: 1; }
+  .topbar [data-global-search] { order: 2; width: 100%; margin-left: 0; }
+  .content { padding: 24px 16px; }
+  .metric-grid { grid-template-columns: 1fr; }
+  .form-grid { grid-template-columns: 1fr; }
+  .form-field-full { grid-column: auto; }
+  .button-row, .modal-actions { align-items: stretch; flex-direction: column; }
+  .button-row > *, .modal-actions > * { width: 100%; }
+  .stepper { align-items: stretch; flex-direction: column; gap: 12px; }
+  .step { grid-template-columns: 32px 1fr; justify-items: start; align-items: center; text-align: left; }
+  .step::before { top: -12px; right: auto; bottom: 28px; left: 15px; width: 2px; height: auto; }
+  .modal-root:not(:empty) { align-items: end; padding: 0; }
+  .modal { width: 100%; max-height: calc(100vh - 24px); border-radius: 12px 12px 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  .sidebar { transition-delay: 0s !important; }
+}
+  </style>
+</head>
+<body>
+  <div id="app" class="app" aria-live="polite"></div>
+  <script type="module">
+/* src/public/dashboard-protocol.js */
+const DASHBOARD_CHANNEL = 'asrs-dashboard';
+const DASHBOARD_VERSION = 1;
+const MAX_MESSAGE_BYTES = 1_000_000;
+
+function browserCrypto() {
+  if (typeof crypto !== 'undefined') {
+    return crypto;
+  }
+  return null;
+}
+
+function generateRequestId(cryptoProvider = browserCrypto()) {
+  if (typeof cryptoProvider?.randomUUID === 'function') {
+    return cryptoProvider.randomUUID();
+  }
+  if (typeof cryptoProvider?.getRandomValues !== 'function') {
+    throw new Error('CRYPTO_UNAVAILABLE');
+  }
+
+  const bytes = new Uint8Array(16);
+  cryptoProvider.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0'));
+
+  return [
+    hex.slice(0, 4).join(''),
+    hex.slice(4, 6).join(''),
+    hex.slice(6, 8).join(''),
+    hex.slice(8, 10).join(''),
+    hex.slice(10).join(''),
+  ].join('-');
+}
+
+function createRequest(
+  action,
+  payload = {},
+  requestId = generateRequestId(),
+) {
+  return {
+    channel: DASHBOARD_CHANNEL,
+    version: DASHBOARD_VERSION,
+    requestId,
+    action,
+    payload,
+  };
+}
+
+function isJsonValue(value, ancestors = new WeakSet()) {
+  if (
+    value === null
+    || typeof value === 'boolean'
+    || typeof value === 'string'
+  ) {
+    return true;
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+
+  if (typeof value !== 'object' || ancestors.has(value)) {
+    return false;
+  }
+
+  ancestors.add(value);
+  let valid;
+
+  if (Array.isArray(value)) {
+    valid = true;
+    for (let index = 0; index < value.length; index += 1) {
+      if (!(index in value) || !isJsonValue(value[index], ancestors)) {
+        valid = false;
+        break;
+      }
+    }
+  } else {
+    const prototype = Object.getPrototypeOf(value);
+    valid = (prototype === Object.prototype || prototype === null)
+      && Reflect.ownKeys(value).every((key) => {
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        return typeof key === 'string'
+          && descriptor.enumerable
+          && 'value' in descriptor
+          && isJsonValue(descriptor.value, ancestors);
+      });
+  }
+
+  ancestors.delete(value);
+  return valid;
+}
+
+function parseRequest(message) {
+  if (
+    !message
+    || typeof message !== 'object'
+    || Array.isArray(message)
+    || message.channel !== DASHBOARD_CHANNEL
+    || message.version !== DASHBOARD_VERSION
+    || typeof message.requestId !== 'string'
+    || message.requestId.length === 0
+    || typeof message.action !== 'string'
+    || message.action.length === 0
+    || !message.payload
+    || typeof message.payload !== 'object'
+    || Array.isArray(message.payload)
+    || !isJsonValue(message)
+  ) {
+    throw new Error('INVALID_REQUEST');
+  }
+
+  let serialized;
+  try {
+    serialized = JSON.stringify(message);
+  } catch {
+    throw new Error('INVALID_REQUEST');
+  }
+
+  if (new TextEncoder().encode(serialized).byteLength > MAX_MESSAGE_BYTES) {
+    throw new Error('PAYLOAD_TOO_LARGE');
+  }
+
+  return message;
+}
+
+function createSuccess(requestId, data) {
+  return {
+    channel: DASHBOARD_CHANNEL,
+    version: DASHBOARD_VERSION,
+    requestId,
+    ok: true,
+    data,
+  };
+}
+
+function createFailure(requestId, code, message) {
+  return {
+    channel: DASHBOARD_CHANNEL,
+    version: DASHBOARD_VERSION,
+    requestId,
+    ok: false,
+    error: { code, message },
+  };
+}
+
+/* src/public/dashboard/navigation.js */
+const NAVIGATION = [
+  {
+    label: 'Main',
+    items: [
+      { id: 'dashboard', label: 'Dashboard' },
+      { id: 'initiatives', label: 'Initiatives', permission: 'initiatives.manage' },
+      { id: 'reports', label: 'Reports', permission: 'reporting.view' },
+      { id: 'surveys', label: 'Surveys', permission: 'surveys.distribute' },
+    ],
+  },
+  {
+    label: 'Analytics',
+    items: [
+      { id: 'goals', label: 'Goals & Scoring', permission: 'goals.manage' },
+      { id: 'progress', label: 'Progress', permission: 'performance.view' },
+      { id: 'categories', label: 'Categories', permission: 'initiatives.manage' },
+    ],
+  },
+  {
+    label: 'Admin',
+    items: [
+      { id: 'users', label: 'User Management', permission: 'users.manage' },
+      { id: 'audit', label: 'Audit Logs', permission: 'audit.view' },
+      { id: 'budgets', label: 'Budgets', permission: 'budgets.manage' },
+      { id: 'conflicts', label: 'Conflicts', permission: 'conflicts.manage' },
+      { id: 'import', label: 'Import', permission: 'import.manage' },
+    ],
+  },
+  {
+    label: 'Account',
+    items: [
+      { id: 'profile', label: 'My Profile' },
+    ],
+  },
+];
+
+function visibleNavigation(permissions = []) {
+  const permissionSet = new Set(Array.isArray(permissions) ? permissions : []);
+
+  return NAVIGATION
+    .map((group) => ({
+      ...group,
+      items: group.items
+        .filter((item) => !item.permission || permissionSet.has(item.permission))
+        .map((item) => ({ ...item })),
+    }))
+    .filter((group) => group.items.length > 0);
+}
+
+/* src/public/dashboard/render.js */
+const ESCAPES = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const SUCCESS_STATUSES = new Set(['active', 'published', 'completed', 'resolved']);
+const WARNING_STATUSES = new Set(['pending', 'generating', 'in review']);
+const DANGER_STATUSES = new Set(['failed', 'deleted', 'rejected']);
+
+function escapeText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ESCAPES[character]);
+}
+
+function formatDate(value) {
+  if (!value) {
+    return '—';
+  }
+
+  let date;
+  try {
+    date = new Date(value);
+  } catch {
+    return String(value);
+  }
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function statusClass(status) {
+  const value = String(status || '').toLowerCase();
+
+  if (SUCCESS_STATUSES.has(value)) {
+    return 'status-success';
+  }
+  if (WARNING_STATUSES.has(value)) {
+    return 'status-warning';
+  }
+  if (DANGER_STATUSES.has(value)) {
+    return 'status-danger';
+  }
+  return 'status-neutral';
+}
+
+/* src/public/dashboard/state.js */
+const INITIAL_MODULE_STATE = {
+  loaded: false,
+  loading: false,
+  requestId: null,
+  data: null,
+  error: null,
+};
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function cloneAndFreeze(value, ancestors = new WeakSet()) {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+
+  if (ancestors.has(value)) {
+    throw new TypeError('INVALID_BRIDGE_VALUE');
+  }
+  ancestors.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      return Object.freeze(value.map((item) => cloneAndFreeze(item, ancestors)));
+    }
+
+    if (value instanceof Error) {
+      const clone = Object.fromEntries(
+        Object.entries(value).map(([key, nestedValue]) => (
+          [key, cloneAndFreeze(nestedValue, ancestors)]
+        )),
+      );
+      clone.name = value.name;
+      clone.message = value.message;
+      if (value.stack !== undefined) {
+        clone.stack = value.stack;
+      }
+      if ('code' in value) {
+        clone.code = cloneAndFreeze(value.code, ancestors);
+      }
+      return Object.freeze(clone);
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError('INVALID_BRIDGE_VALUE');
+    }
+
+    const clone = Object.fromEntries(
+      Object.entries(value).map(([key, nestedValue]) => (
+        [key, cloneAndFreeze(nestedValue, ancestors)]
+      )),
+    );
+    return Object.freeze(clone);
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function createDashboardState() {
+  const modules = new Map();
+
+  function getMutableModule(id) {
+    if (!modules.has(id)) {
+      modules.set(id, { ...INITIAL_MODULE_STATE });
+    }
+
+    return modules.get(id);
+  }
+
+  function getModule(id) {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+
+    return cloneAndFreeze(getMutableModule(id));
+  }
+
+  function startRequest(id, requestId) {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+    if (!isNonEmptyString(requestId)) {
+      throw new TypeError('INVALID_REQUEST_ID');
+    }
+
+    Object.assign(getMutableModule(id), {
+      loading: true,
+      requestId,
+      error: null,
+    });
+  }
+
+  function finishRequest(id, requestId, data) {
+    if (!isNonEmptyString(id) || !isNonEmptyString(requestId)) {
+      return false;
+    }
+
+    const module = modules.get(id);
+    if (!module || !module.loading || module.requestId !== requestId) {
+      return false;
+    }
+
+    Object.assign(module, {
+      loaded: true,
+      loading: false,
+      requestId: null,
+      data: cloneAndFreeze(data),
+      error: null,
+    });
+    return true;
+  }
+
+  function failRequest(id, requestId, error) {
+    if (!isNonEmptyString(id) || !isNonEmptyString(requestId)) {
+      return false;
+    }
+
+    const module = modules.get(id);
+    if (!module || !module.loading || module.requestId !== requestId) {
+      return false;
+    }
+
+    Object.assign(module, {
+      loading: false,
+      requestId: null,
+      error: cloneAndFreeze(error),
+    });
+    return true;
+  }
+
+  function invalidate(id) {
+    if (!isNonEmptyString(id)) {
+      throw new TypeError('INVALID_MODULE_ID');
+    }
+
+    Object.assign(getMutableModule(id), {
+      loaded: false,
+      loading: false,
+      requestId: null,
+      data: null,
+    });
+  }
+
+  return {
+    getModule,
+    startRequest,
+    finishRequest,
+    failRequest,
+    invalidate,
+  };
+}
+
+/* src/public/dashboard/shell.js */
+const DEFAULT_ACCESS = Object.freeze({
+  email: 'Member',
+  role: 'public',
+});
+
+function normalizedString(value) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+
+  return value.trim();
+}
+
+function normalizedAccess(access) {
+  if (!access || typeof access !== 'object' || Array.isArray(access)) {
+    return DEFAULT_ACCESS;
+  }
+
+  return {
+    displayName: access.displayName,
+    name: access.name,
+    email: access.email || DEFAULT_ACCESS.email,
+    role: access.role || DEFAULT_ACCESS.role,
+  };
+}
+
+function normalizedNavigation(navigation) {
+  if (!Array.isArray(navigation)) {
+    return visibleNavigation();
+  }
+
+  const itemIds = new Set();
+  const groups = [];
+
+  navigation.forEach((group) => {
+    if (!group || typeof group !== 'object' || !Array.isArray(group.items)) {
+      return;
+    }
+
+    const label = normalizedString(group.label);
+    if (!label) {
+      return;
+    }
+
+    const items = [];
+    group.items.forEach((item) => {
+      if (!item || typeof item !== 'object') {
+        return;
+      }
+
+      const id = normalizedString(item.id);
+      const itemLabel = normalizedString(item.label);
+      if (!id || !itemLabel || itemIds.has(id)) {
+        return;
+      }
+
+      itemIds.add(id);
+      items.push({ id, label: itemLabel });
+    });
+
+    if (items.length > 0) {
+      groups.push({ label, items });
+    }
+  });
+
+  return groups.length > 0 ? groups : visibleNavigation();
+}
+
+function initials(access) {
+  const source = access.displayName || access.name || String(access.email).split('@')[0];
+  const parts = String(source).trim().split(/[\s._-]+/).filter(Boolean);
+
+  if (parts.length === 0) {
+    return 'M';
+  }
+
+  return parts.slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('') || 'M';
+}
+
+function renderNavigation(navigation, activeId) {
+  return navigation.map((group) => `
+    <div class="nav-group">
+      <div class="nav-group-label">${escapeText(group.label)}</div>
+      <div class="nav-items">
+        ${group.items.map((item) => {
+    const active = item.id === activeId;
+    return `
+          <button type="button" class="nav-item${active ? ' active' : ''}" data-module="${escapeText(item.id)}"${active ? ' aria-current="page"' : ''}>
+            <span>${escapeText(item.label)}</span>
+          </button>
+        `;
+  }).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+function activeNavigationId(navigation, activeModule) {
+  const candidate = normalizedString(activeModule ?? 'dashboard');
+  if (!candidate) {
+    return null;
+  }
+
+  return navigation.some((group) => group.items.some((item) => item.id === candidate))
+    ? candidate
+    : null;
+}
+
+function pageTitle(navigation, activeId) {
+  const activeItem = navigation
+    .flatMap((group) => group.items)
+    .find((item) => item.id === activeId);
+
+  return activeItem?.label ?? 'Dashboard';
+}
+
+function renderShell(options = {}) {
+  const safeOptions = options && typeof options === 'object' && !Array.isArray(options)
+    ? options
+    : {};
+  const navigation = normalizedNavigation(safeOptions.navigation);
+  const access = normalizedAccess(safeOptions.access);
+  const activeId = activeNavigationId(navigation, safeOptions.activeModule);
+  const avatarText = escapeText(initials(access));
+
+  return `
+    <aside id="dashboard-sidebar" class="sidebar" data-sidebar>
+      <button type="button" class="sidebar-close" data-close-menu aria-controls="dashboard-sidebar" aria-label="Close navigation">×</button>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">ASRS</div>
+        <div class="brand-copy"><strong>ASRS Initiatives</strong><span>Reporting System</span></div>
+      </div>
+      <nav class="sidebar-nav" aria-label="Dashboard navigation">
+        ${renderNavigation(navigation, activeId)}
+      </nav>
+      <div class="sidebar-user">
+        <span class="avatar" aria-hidden="true">${avatarText}</span>
+        <span class="sidebar-user-copy">
+          <strong>${escapeText(access.email)}</strong>
+          <small>${escapeText(access.role)}</small>
+        </span>
+      </div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <button type="button" data-open-menu class="menu-button" aria-controls="dashboard-sidebar" aria-expanded="false" aria-label="Open navigation">☰</button>
+        <h1 data-page-title>${escapeText(pageTitle(navigation, activeId))}</h1>
+        <label class="visually-hidden" for="global-search">Search initiatives and reports</label>
+        <input id="global-search" data-global-search type="search" aria-label="Search initiatives and reports" placeholder="Search initiatives, reports..." />
+        <button type="button" data-notifications class="icon-button" aria-label="Notifications">🔔</button>
+        <button type="button" data-account-menu class="avatar account-button" aria-label="Open account menu">${avatarText}</button>
+      </header>
+      <section class="content" data-content></section>
+      <div class="toast-region" data-toast-region aria-live="polite" aria-atomic="true"></div>
+      <div class="modal-root" data-modal-root></div>
+    </main>
+  `;
+}
+
+/* src/public/dashboard/modules/dashboard.js */
+const QUICK_ACTIONS = [
+  {
+    label: 'New Initiative',
+    module: 'initiatives',
+    permission: 'initiatives.manage',
+  },
+  {
+    label: 'Build Report',
+    module: 'reports',
+    permission: 'reporting.view',
+  },
+  {
+    label: 'Distribute Survey',
+    module: 'surveys',
+    permission: 'surveys.distribute',
+  },
+  {
+    label: 'Manage Users',
+    module: 'users',
+    permission: 'users.manage',
+  },
+];
+
+function asArray(value, keys = []) {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (!value || typeof value !== 'object') {
+    return [];
+  }
+  for (const key of keys) {
+    if (Array.isArray(value[key])) {
+      return value[key];
+    }
+  }
+  if (Array.isArray(value.items)) {
+    return value.items;
+  }
+  return [];
+}
+
+function isForbidden(error) {
+  return error?.code === 'FORBIDDEN';
+}
+
+async function requestOrEmpty(api, action, payload) {
+  try {
+    return await api.request(action, payload);
+  } catch (error) {
+    if (isForbidden(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+async function requestReports(api) {
+  try {
+    return await api.request('reports.list', {});
+  } catch (error) {
+    if (isForbidden(error)) {
+      return api.request('reports.public');
+    }
+    throw error;
+  }
+}
+
+function itemName(item) {
+  return item.name
+    || item.initiativeName
+    || item.title
+    || item.reportName
+    || `Record ${item.id || item.legacyId || ''}`.trim();
+}
+
+function itemId(item) {
+  return item.id ?? item.legacyId ?? item._id ?? '';
+}
+
+function participantCount(item) {
+  return item.participant_count
+    ?? item.participantCount
+    ?? item.participants
+    ?? 0;
+}
+
+function isStatus(item, expected) {
+  return String(item.status || '').toLowerCase() === expected;
+}
+
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function displayName(access = {}) {
+  return access.displayName
+    || access.name
+    || String(access.email || 'Member').split('@')[0]
+    || 'Member';
+}
+
+function visibleQuickActions(permissions = []) {
+  const allowed = new Set(Array.isArray(permissions) ? permissions : []);
+  return QUICK_ACTIONS.filter((action) => allowed.has(action.permission));
+}
+
+async function loadDashboardData(api) {
+  const [initiativeData, reportData, surveyData, notificationData] = await Promise.all([
+    requestOrEmpty(api, 'initiatives.list'),
+    requestReports(api),
+    requestOrEmpty(api, 'surveys.list', {}),
+    requestOrEmpty(api, 'notifications.list'),
+  ]);
+
+  return {
+    initiatives: initiativeData,
+    reports: reportData,
+    surveys: surveyData,
+    notifications: notificationData,
+  };
+}
+
+function dashboardViewModel(data = {}) {
+  const initiatives = asArray(data.initiatives, ['initiatives']);
+  const reports = asArray(data.reports, ['reports']);
+  const surveys = asArray(data.surveys, ['surveys']);
+  const notifications = asArray(data.notifications, ['notifications']);
+  const recentInitiatives = initiatives.slice(0, 5);
+
+  return {
+    metrics: {
+      activeInitiatives: initiatives.filter((item) => isStatus(item, 'active')).length,
+      surveysCollected: surveys.length,
+      reportsPublished: reports.filter((item) => isStatus(item, 'published')).length,
+      totalInitiatives: initiatives.length,
+    },
+    recentInitiatives,
+    notifications: notifications.slice(0, 8),
+  };
+}
+
+function renderMetric(label, value, detail) {
+  return `
+    <article class="card metric-card">
+      <span class="metric-label">${escapeText(label)}</span>
+      <strong class="metric-value">${escapeText(value)}</strong>
+      <span class="metric-detail">${escapeText(detail)}</span>
+    </article>
+  `;
+}
+
+function renderQuickActions(access) {
+  const actions = visibleQuickActions(access?.permissions);
+  if (actions.length === 0) {
+    return '<p class="form-help">No quick actions are available for your current permissions.</p>';
+  }
+
+  return `
+    <div class="button-row">
+      ${actions.map((action) => `
+        <button type="button" class="button-secondary" data-action="navigate" data-module="${escapeText(action.module)}">
+          ${escapeText(action.label)}
+        </button>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderInitiativeRows(initiatives) {
+  if (initiatives.length === 0) {
+    return '<tr><td colspan="4">No initiatives are available yet.</td></tr>';
+  }
+
+  return initiatives.map((initiative) => `
+    <tr>
+      <td>${escapeText(itemName(initiative))}</td>
+      <td><span class="status-pill ${statusClass(initiative.status)}">${escapeText(initiative.status || 'Unknown')}</span></td>
+      <td>${escapeText(participantCount(initiative))}</td>
+      <td>
+        <button type="button" class="button" data-action="open-record" data-module="initiatives" data-id="${escapeText(itemId(initiative))}">
+          Open
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderNotifications(notifications) {
+  if (notifications.length === 0) {
+    return '<div class="empty-state"><h3>No notifications</h3><p>Important dashboard updates will appear here.</p></div>';
+  }
+
+  return notifications.map((notification) => `
+    <article class="toast toast-${escapeText(notification.type || 'neutral')}">
+      <strong>${escapeText(notification.title || notification.label || 'Notification')}</strong>
+      <p>${escapeText(notification.message || notification.description || '')}</p>
+      <small>${escapeText(formatDate(notification.createdAt || notification.timestamp))}</small>
+    </article>
+  `).join('');
+}
+
+async function renderDashboard(api) {
+  const data = await loadDashboardData(api);
+  const model = dashboardViewModel(data);
+  const access = api.access || {};
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">${escapeText(formatDate(new Date()))}</p>
+        <h2>${escapeText(greeting())}, ${escapeText(displayName(access))}</h2>
+        <p>Review active initiatives, published reports, survey volume, and notifications from the ASRS operations console.</p>
+        ${renderQuickActions(access)}
+      </section>
+
+      <section class="metric-grid" aria-label="Dashboard metrics">
+        ${renderMetric('Active initiatives', model.metrics.activeInitiatives, 'Currently running')}
+        ${renderMetric('Surveys collected', model.metrics.surveysCollected, 'Available responses')}
+        ${renderMetric('Published reports', model.metrics.reportsPublished, 'Ready for review')}
+        ${renderMetric('Total initiatives', model.metrics.totalInitiatives, 'Across all statuses')}
+      </section>
+
+      <section class="card">
+        <div class="modal-header">
+          <div>
+            <p class="metric-label">Recent initiatives</p>
+            <h2>Latest activity</h2>
+          </div>
+          <button type="button" class="button-secondary" data-module="initiatives">View all</button>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Status</th>
+                <th>Participants</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>${renderInitiativeRows(model.recentInitiatives)}</tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="card notification-drawer" aria-label="Notifications">
+        <div class="modal-header">
+          <div>
+            <p class="metric-label">Notifications</p>
+            <h2>Updates</h2>
+          </div>
+        </div>
+        ${renderNotifications(model.notifications)}
+      </aside>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/initiatives.js */
+function initiativeCollection(value, key) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  if (value && typeof value === 'object' && Array.isArray(value.items)) return value.items;
+  return [];
+}
+
+function initiativeName(item) {
+  return item.name || item.initiativeName || `Initiative ${item.id || item.legacyId || ''}`.trim();
+}
+
+function initiativeId(item) {
+  return item.id ?? item.legacyId ?? item._id ?? '';
+}
+
+function initiativeStatus(item) {
+  return String(item.status || item.settings?.status || 'Draft');
+}
+
+function initiativeCategoryId(item) {
+  return item.categoryLegacyId
+    ?? item.category_id
+    ?? item.categoryId
+    ?? item.settings?.categoryLegacyId
+    ?? item.categoryLegacyIds?.[0]
+    ?? null;
+}
+
+function initiativeCategoryRecordId(category) {
+  return category.legacyId ?? category.id ?? category._id ?? null;
+}
+
+function initiativeCategoryRecordName(category) {
+  return category.categoryName || category.category_name || category.name || 'Unnamed category';
+}
+
+function countByStatus(initiatives, status) {
+  return initiatives.filter((item) => initiativeStatus(item).toLowerCase() === status).length;
+}
+
+function normalizeJsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function categoryNameForInitiative(initiative, categories = []) {
+  const selectedId = initiativeCategoryId(initiative);
+  const category = categories.find((item) => String(initiativeCategoryRecordId(item)) === String(selectedId));
+  return category ? initiativeCategoryRecordName(category) : 'Uncategorized';
+}
+
+function initiativeViewModel({ initiatives = [], categories = [], filters = {} } = {}) {
+  const items = initiativeCollection(initiatives, 'initiatives');
+  const categoryItems = initiativeCollection(categories, 'categories');
+  const query = String(filters.query || '').trim().toLowerCase();
+  const status = String(filters.status || '').trim().toLowerCase();
+  const filtered = items.filter((item) => {
+    const matchesQuery = !query
+      || initiativeName(item).toLowerCase().includes(query)
+      || categoryNameForInitiative(item, categoryItems).toLowerCase().includes(query);
+    const matchesStatus = !status || initiativeStatus(item).toLowerCase() === status;
+    return matchesQuery && matchesStatus;
+  });
+
+  return {
+    metrics: {
+      active: countByStatus(items, 'active'),
+      draft: countByStatus(items, 'draft'),
+      archived: countByStatus(items, 'archived'),
+      total: items.length,
+    },
+    initiatives: items,
+    categories: categoryItems,
+    filtered,
+  };
+}
+
+function hydrateInitiativeForm(initiative = {}) {
+  return {
+    id: initiativeId(initiative),
+    name: initiative.name || initiative.initiativeName || '',
+    categoryLegacyId: initiativeCategoryId(initiative) || '',
+    description: initiative.description || '',
+    attributes: JSON.stringify(initiative.attributes || [], null, 2),
+    questions: JSON.stringify(initiative.questions || [], null, 2),
+    status: initiativeStatus(initiative),
+    public: Boolean(initiative.public ?? initiative.settings?.public),
+  };
+}
+
+function validateInitiativeForm(form = {}) {
+  const errors = {};
+  if (!String(form.name || '').trim()) {
+    errors.name = 'Initiative name is required.';
+  }
+  return errors;
+}
+
+function initiativeSavePayload(form = {}) {
+  return {
+    name: String(form.name || '').trim(),
+    description: String(form.description || '').trim(),
+    attributes: normalizeJsonArray(form.attributes),
+    questions: normalizeJsonArray(form.questions),
+    settings: {
+      status: String(form.status || 'Draft'),
+      public: Boolean(form.public),
+      categoryLegacyId: form.categoryLegacyId ? Number(form.categoryLegacyId) : null,
+    },
+  };
+}
+
+function deleteInitiativePayload(initiative = {}) {
+  const id = initiativeId(initiative);
+  if (id === '') {
+    throw new Error('Initiative id is required.');
+  }
+  return { id };
+}
+
+function renderInitiativeMetric(label, value, detail) {
+  return `
+    <article class="card metric-card">
+      <span class="metric-label">${escapeText(label)}</span>
+      <strong class="metric-value">${escapeText(value)}</strong>
+      <span class="metric-detail">${escapeText(detail)}</span>
+    </article>
+  `;
+}
+
+function renderInitiativeCategoryOptions(categories, selectedId = '') {
+  return [
+    '<option value="">Uncategorized</option>',
+    ...categories.map((category) => {
+      const id = initiativeCategoryRecordId(category);
+      const selected = String(id) === String(selectedId) ? ' selected' : '';
+      return `<option value="${escapeText(id)}"${selected}>${escapeText(initiativeCategoryRecordName(category))}</option>`;
+    }),
+  ].join('');
+}
+
+function renderInitiativeForm(categories) {
+  return `
+    <form class="card form-grid" data-form="initiative">
+      <div class="form-field">
+        <label for="initiative-name">Initiative name</label>
+        <input id="initiative-name" name="name" required />
+      </div>
+      <div class="form-field">
+        <label for="initiative-category">Category</label>
+        <select id="initiative-category" name="categoryLegacyId">${renderInitiativeCategoryOptions(categories)}</select>
+      </div>
+      <div class="form-field">
+        <label for="initiative-status">Status</label>
+        <select id="initiative-status" name="status">
+          <option>Draft</option>
+          <option>Active</option>
+          <option>Archived</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="initiative-public">Public visibility</label>
+        <select id="initiative-public" name="public">
+          <option value="false">Private</option>
+          <option value="true">Public</option>
+        </select>
+      </div>
+      <div class="form-field form-field-full">
+        <label for="initiative-description">Description</label>
+        <textarea id="initiative-description" name="description"></textarea>
+      </div>
+      <div class="form-field">
+        <label for="initiative-attributes">Attributes JSON</label>
+        <textarea id="initiative-attributes" name="attributes">[]</textarea>
+      </div>
+      <div class="form-field">
+        <label for="initiative-questions">Questions JSON</label>
+        <textarea id="initiative-questions" name="questions">[]</textarea>
+      </div>
+      <div class="button-row form-field-full">
+        <button type="submit" class="button-primary" data-action="initiative-create">Create initiative</button>
+        <button type="button" class="button-secondary" data-action="initiative-update">Save selected</button>
+      </div>
+    </form>
+  `;
+}
+
+function renderInitiativesTableRows(model) {
+  if (model.filtered.length === 0) {
+    return '<tr><td colspan="5">No initiatives match the current filters.</td></tr>';
+  }
+
+  return model.filtered.map((initiative) => {
+    const id = initiativeId(initiative);
+    return `
+      <tr>
+        <td>${escapeText(initiativeName(initiative))}</td>
+        <td>${escapeText(categoryNameForInitiative(initiative, model.categories))}</td>
+        <td><span class="status-pill ${statusClass(initiativeStatus(initiative))}">${escapeText(initiativeStatus(initiative))}</span></td>
+        <td>${escapeText(initiative.participant_count ?? initiative.participantCount ?? 0)}</td>
+        <td>
+          <div class="button-row">
+            <button type="button" class="button" data-action="initiative-manage" data-id="${escapeText(id)}">Manage</button>
+            <button type="button" class="button" data-action="initiative-edit" data-id="${escapeText(id)}">Edit</button>
+            <button type="button" class="button-danger" data-action="initiative-delete-confirm" data-id="${escapeText(id)}" data-name="${escapeText(initiativeName(initiative))}">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderManagementTabs() {
+  return `
+    <section class="card" data-panel="initiative-manage">
+      <div class="tabs" role="tablist" aria-label="Initiative management">
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-action="initiative-tab" data-tab="members">Members</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-action="initiative-tab" data-tab="participants">Participants</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-action="initiative-tab" data-tab="submissions">Submissions</button>
+      </div>
+      <div class="empty-state">
+        <h3>Select an initiative to manage members and submissions</h3>
+        <p>Member add/remove actions use initiativeMembers.list, initiativeMembers.add, and initiativeMembers.remove.</p>
+      </div>
+    </section>
+  `;
+}
+
+async function renderInitiatives(api) {
+  const [initiativeData, categoryData] = await Promise.all([
+    api.request('initiatives.list'),
+    api.request('categories.list'),
+  ]);
+  const model = initiativeViewModel({
+    initiatives: initiativeData,
+    categories: categoryData,
+  });
+
+  return `
+    <div class="dashboard-overview">
+      <section class="metric-grid">
+        ${renderInitiativeMetric('Active', model.metrics.active, 'Currently running')}
+        ${renderInitiativeMetric('Draft', model.metrics.draft, 'In preparation')}
+        ${renderInitiativeMetric('Archived', model.metrics.archived, 'Closed initiatives')}
+        ${renderInitiativeMetric('Total', model.metrics.total, 'All initiatives')}
+      </section>
+      <section class="card">
+        <div class="modal-header">
+          <div>
+            <p class="metric-label">Initiatives</p>
+            <h2>Manage initiatives</h2>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="initiative-search">Search</label>
+            <input id="initiative-search" data-filter="initiative-search" placeholder="Search initiatives or categories" />
+          </div>
+          <div class="form-field">
+            <label for="initiative-status-filter">Status</label>
+            <select id="initiative-status-filter" data-filter="initiative-status">
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="draft">Draft</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Category</th>
+                <th>Status</th>
+                <th>Participants</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>${renderInitiativesTableRows(model)}</tbody>
+          </table>
+        </div>
+      </section>
+      ${renderInitiativeForm(model.categories)}
+      ${renderManagementTabs()}
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/categories.js */
+function categoryModuleCollection(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.categories)) return value.categories;
+  if (value && typeof value === 'object' && Array.isArray(value.items)) return value.items;
+  return [];
+}
+
+function categoryModuleId(category) {
+  return category.legacyId ?? category.id ?? category._id ?? '';
+}
+
+function categoryModuleName(category) {
+  return category.categoryName || category.category_name || category.name || 'Unnamed category';
+}
+
+function categoryLinkedNames(error) {
+  if (!Array.isArray(error?.linked)) return '';
+  return error.linked
+    .map((item) => item.initiative_name || item.name)
+    .filter(Boolean)
+    .join(', ');
+}
+
+function validateCategoryForm(form = {}) {
+  const errors = {};
+  if (!String(form.category_name || '').trim()) {
+    errors.category_name = 'Category name is required.';
+  }
+  return errors;
+}
+
+function categoryReassignmentPayload({ sourceId, targetId } = {}) {
+  const id = Number(sourceId);
+  const reassignmentTarget = Number(targetId);
+  if (!id || Number.isNaN(id)) {
+    throw new Error('Source category is required.');
+  }
+  if (!reassignmentTarget || Number.isNaN(reassignmentTarget)) {
+    throw new Error('Choose a category to receive linked initiatives.');
+  }
+  if (id === reassignmentTarget) {
+    throw new Error('Choose a different category to receive linked initiatives.');
+  }
+  return { id, targetId: reassignmentTarget };
+}
+
+function sanitizeCategoryError(error) {
+  if (String(error?.message || '').includes('linked initiatives')) {
+    const names = categoryLinkedNames(error);
+    return names
+      ? `Category has linked initiatives. Reassign ${names} before deleting.`
+      : 'Category has linked initiatives. Reassign linked initiatives before deleting.';
+  }
+  if (/not found/i.test(error?.message || '')) {
+    return 'Category not found.';
+  }
+  if (/duplicate|already exists/i.test(error?.message || '')) {
+    return 'A category with this name already exists.';
+  }
+  return 'The category request failed.';
+}
+
+function renderCategoryReassignOptions(categories, sourceId) {
+  return categories
+    .filter((category) => String(categoryModuleId(category)) !== String(sourceId))
+    .map((category) => `
+      <option value="${escapeText(categoryModuleId(category))}">${escapeText(categoryModuleName(category))}</option>
+    `)
+    .join('');
+}
+
+function renderCategoryTableRows(categories) {
+  if (categories.length === 0) {
+    return '<tr><td colspan="4">No categories have been created.</td></tr>';
+  }
+
+  return categories.map((category) => {
+    const id = categoryModuleId(category);
+    return `
+      <tr>
+        <td>${escapeText(categoryModuleName(category))}</td>
+        <td>${escapeText(category.description || '')}</td>
+        <td>
+          <select data-reassign-target="${escapeText(id)}" aria-label="Reassign linked initiatives from ${escapeText(categoryModuleName(category))}">
+            <option value="">Choose target</option>
+            ${renderCategoryReassignOptions(categories, id)}
+          </select>
+        </td>
+        <td>
+          <div class="button-row">
+            <button type="button" class="button" data-action="category-update" data-id="${escapeText(id)}">Save</button>
+            <button type="button" class="button-secondary" data-action="category-reassign" data-id="${escapeText(id)}">Reassign links</button>
+            <button type="button" class="button-danger" data-action="category-delete-confirm" data-id="${escapeText(id)}" data-name="${escapeText(categoryModuleName(category))}">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderCategoryCreateForm() {
+  return `
+    <form class="card form-grid" data-form="category">
+      <div class="form-field">
+        <label for="category-name">Category name</label>
+        <input id="category-name" name="category_name" required />
+      </div>
+      <div class="form-field">
+        <label for="category-description">Description</label>
+        <input id="category-description" name="description" />
+      </div>
+      <div class="button-row form-field-full">
+        <button type="submit" class="button-primary" data-action="category-create">Create category</button>
+      </div>
+    </form>
+  `;
+}
+
+async function renderCategories(api) {
+  const categoryData = await api.request('categories.list');
+  const categories = categoryModuleCollection(categoryData);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Categories</p>
+        <h2>Manage initiative categories</h2>
+        <p>Create categories, edit descriptions, delete unused categories, or reassign linked initiatives before deletion.</p>
+      </section>
+      ${renderCategoryCreateForm()}
+      <section class="card">
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Description</th>
+                <th>Reassign target</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>${renderCategoryTableRows(categories)}</tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/reports.js */
+const WIZARD_LABELS = ['Configuration', 'Trends', 'Preview & Generate'];
+
+function reportCollection(value, key = 'reports') {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  if (value && typeof value === 'object' && Array.isArray(value.items)) return value.items;
+  return [];
+}
+
+function reportId(report) {
+  return report.id ?? report.legacyId ?? report._id ?? '';
+}
+
+function reportName(report) {
+  return report.name || report.reportName || report.title || `Report ${reportId(report)}`.trim();
+}
+
+function reportStatus(report) {
+  return String(report.status || 'draft').toLowerCase();
+}
+
+function reportInitiativeId(report) {
+  return report.initiativeId ?? report.initiativeLegacyId ?? report.initiative_id ?? '';
+}
+
+function reportInitiativeName(report) {
+  return report.initiativeName || report.initiative_name || 'Unassigned';
+}
+
+function reportDateValue(report) {
+  return report.createdAt || report.created_at || report.generatedAt || '';
+}
+
+function dateInRange(report, startDate, endDate) {
+  const value = reportDateValue(report);
+  if (!value) return true;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return true;
+  if (startDate && date < new Date(`${startDate}T00:00:00Z`)) return false;
+  if (endDate && date > new Date(`${endDate}T23:59:59Z`)) return false;
+  return true;
+}
+
+function isPublished(report) {
+  return ['published', 'completed'].includes(reportStatus(report));
+}
+
+function asNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function visibleRows(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.rows)) return value.rows;
+  return [];
+}
+
+function reportViewModel({ reports = [], mode = 'management', filters = {} } = {}) {
+  const items = reportCollection(reports);
+  const query = String(filters.query || '').trim().toLowerCase();
+  const status = String(filters.status || '').trim().toLowerCase();
+  const initiativeId = String(filters.initiativeId || '').trim();
+  const filtered = items.filter((report) => {
+    const text = `${reportName(report)} ${reportInitiativeName(report)}`.toLowerCase();
+    if (mode === 'published' && !isPublished(report)) return false;
+    if (query && !text.includes(query)) return false;
+    if (status && reportStatus(report) !== status) return false;
+    if (initiativeId && String(reportInitiativeId(report)) !== initiativeId) return false;
+    return dateInRange(report, filters.startDate, filters.endDate);
+  });
+
+  return {
+    reports: items,
+    filtered,
+    metrics: {
+      published: items.filter((report) => reportStatus(report) === 'published').length,
+      drafts: items.filter((report) => reportStatus(report) === 'draft').length,
+      completed: items.filter((report) => reportStatus(report) === 'completed').length,
+      total: items.length,
+    },
+  };
+}
+
+function validateReportConfiguration(form = {}) {
+  const errors = {};
+  if (!form.initiativeId) {
+    errors.initiativeId = 'Select an initiative.';
+  }
+  if (!String(form.name || '').trim()) {
+    errors.name = 'Report name is required.';
+  }
+  return errors;
+}
+
+function validateTrendConfiguration(config = {}) {
+  const errors = {};
+  if (config.enabledCalc && (!Array.isArray(config.variables) || config.variables.length === 0)) {
+    errors.variables = 'Choose at least one variable for trend calculation.';
+  }
+  return errors;
+}
+
+function wizardState({ step = 1 } = {}) {
+  const current = Math.min(Math.max(Number(step) || 1, 1), WIZARD_LABELS.length);
+  return {
+    current,
+    labels: [...WIZARD_LABELS],
+  };
+}
+
+function reportStatusPayload({ id, status } = {}) {
+  if (!id) throw new Error('Report id is required.');
+  return { id, body: { status } };
+}
+
+function reorderReportsPayload(reports = []) {
+  return {
+    order: reports.map((report, index) => ({
+      id: reportId(report),
+      display_order: index + 1,
+    })),
+  };
+}
+
+function deleteReportPayload({ id, reason = '' } = {}) {
+  if (!id) throw new Error('Report id is required.');
+  return { id, reason: String(reason || '').trim() };
+}
+
+function comparisonSelection(ids = [], max = 3) {
+  return ids.slice(0, max);
+}
+
+function normalizeReportSnapshot(snapshot = {}) {
+  const results = snapshot.results || snapshot.reportData?.results || {};
+  return {
+    summary: results.summary || {},
+    metrics: results.metrics || {},
+    chartRows: visibleRows(results.chartData),
+    tableRows: Array.isArray(results.filteredTableData) ? results.filteredTableData : [],
+    trends: Array.isArray(results.trendData) ? results.trendData : [],
+    explainability: results.explainability || {},
+    aiInsights: results.aiInsights || null,
+  };
+}
+
+function renderReportMetric(label, value, detail) {
+  return `
+    <article class="card metric-card">
+      <span class="metric-label">${escapeText(label)}</span>
+      <strong class="metric-value">${escapeText(value)}</strong>
+      <span class="metric-detail">${escapeText(detail)}</span>
+    </article>
+  `;
+}
+
+function renderReportRows(reports) {
+  if (reports.length === 0) {
+    return '<tr><td colspan="6">No reports match the current filters.</td></tr>';
+  }
+
+  return reports.map((report) => `
+    <tr>
+      <td><input type="checkbox" data-compare-report="${escapeText(reportId(report))}" aria-label="Compare ${escapeText(reportName(report))}" /></td>
+      <td>${escapeText(reportName(report))}</td>
+      <td>${escapeText(reportInitiativeName(report))}</td>
+      <td><span class="status-pill ${statusClass(reportStatus(report))}">${escapeText(reportStatus(report))}</span></td>
+      <td>${escapeText(formatDate(reportDateValue(report)))}</td>
+      <td>
+        <div class="button-row">
+          <button type="button" class="button" data-action="report-view" data-id="${escapeText(reportId(report))}">View</button>
+          <button type="button" class="button" data-action="report-edit" data-id="${escapeText(reportId(report))}">Edit</button>
+          <button type="button" class="button-secondary" data-action="report-ai-generate" data-id="${escapeText(reportId(report))}">AI retry</button>
+          <button type="button" class="button-danger" data-action="report-delete-confirm" data-id="${escapeText(reportId(report))}" data-name="${escapeText(reportName(report))}">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderReportTabs() {
+  return `
+    <div class="tabs" role="tablist" aria-label="Report views">
+      <button type="button" class="tab active" role="tab" aria-selected="true" data-action="reports-tab" data-tab="published">Published Reports</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-action="reports-tab" data-tab="management">Management</button>
+    </div>
+  `;
+}
+
+function renderReportWizard(initiatives) {
+  const state = wizardState({ step: 1 });
+  return `
+    <section class="card">
+      <p class="metric-label">Create report</p>
+      <h2>Report builder</h2>
+      <ol class="stepper">
+        ${state.labels.map((label, index) => `
+          <li class="step${index + 1 === state.current ? ' active' : ''}">
+            <span class="step-marker">${escapeText(index + 1)}</span>
+            <span>${escapeText(label)}</span>
+          </li>
+        `).join('')}
+      </ol>
+      <form class="form-grid" data-form="report">
+        <div class="form-field">
+          <label for="report-initiative">Initiative</label>
+          <select id="report-initiative" name="initiativeId">
+            <option value="">Select initiative</option>
+            ${initiatives.map((initiative) => `
+              <option value="${escapeText(initiative.id ?? initiative.legacyId)}">${escapeText(initiative.name || initiative.initiativeName)}</option>
+            `).join('')}
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="report-name">Report name</label>
+          <input id="report-name" name="name" required />
+        </div>
+        <div class="form-field form-field-full">
+          <label for="report-description">Description</label>
+          <textarea id="report-description" name="description"></textarea>
+        </div>
+        <div class="form-field">
+          <label for="report-trend-vars">Trend variables</label>
+          <input id="report-trend-vars" name="trendVariables" placeholder="Score, attendance" />
+        </div>
+        <div class="form-field">
+          <label for="report-ai">AI insights</label>
+          <select id="report-ai" name="includeAiInsights">
+            <option value="false">Generate without AI</option>
+            <option value="true">Include AI insights</option>
+          </select>
+        </div>
+        <div class="button-row form-field-full">
+          <button type="submit" class="button-primary" data-action="report-create">Preview &amp; Generate</button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function renderReportViewer(report) {
+  const snapshot = normalizeReportSnapshot(report.reportData || report.snapshot || {});
+  return `
+    <section class="card" data-panel="report-viewer">
+      <p class="metric-label">Report viewer</p>
+      <h2>${escapeText(reportName(report))}</h2>
+      <div class="metric-grid">
+        ${renderReportMetric('Rows', snapshot.metrics.totalRows || snapshot.tableRows.length, 'Filtered table rows')}
+        ${renderReportMetric('Participants', snapshot.summary.totalParticipants || 0, 'Snapshot summary')}
+        ${renderReportMetric('Trends', snapshot.trends.length, 'Configured trend series')}
+        ${renderReportMetric('Explainability', snapshot.explainability.outputRowCount || 0, 'Output rows')}
+      </div>
+      <div class="table-wrapper">
+        <table class="data-table">
+          <thead><tr><th>Chart label</th><th>Value</th></tr></thead>
+          <tbody>
+            ${(snapshot.chartRows.length ? snapshot.chartRows : [{ label: 'No chart data', value: 0 }]).map((row) => `
+              <tr><td>${escapeText(row.label || row.name || 'Value')}</td><td>${escapeText(asNumber(row.value ?? row.count))}</td></tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="empty-state">
+        <h3>AI insight status</h3>
+        <p>${escapeText(snapshot.aiInsights?.summary || 'No cached AI insight yet.')}</p>
+        <button type="button" class="button-secondary" data-action="report-ai-generate" data-id="${escapeText(reportId(report))}">Retry AI insights</button>
+      </div>
+    </section>
+  `;
+}
+
+async function renderReports(api) {
+  const [reportData, publicData, initiativeData] = await Promise.all([
+    api.request('reports.list', {}),
+    api.request('reports.public'),
+    api.request('initiatives.list'),
+  ]);
+  const reports = reportCollection(reportData);
+  const publicReports = reportCollection(publicData);
+  const initiatives = reportCollection(initiativeData, 'initiatives');
+  const management = reportViewModel({ reports, mode: 'management' });
+  const published = reportViewModel({ reports: publicReports.length ? publicReports : reports, mode: 'published' });
+  const firstReport = management.reports[0] || published.filtered[0] || {};
+
+  return `
+    <div class="dashboard-overview">
+      ${renderReportTabs()}
+      <section class="metric-grid">
+        ${renderReportMetric('Published', management.metrics.published, 'Visible reports')}
+        ${renderReportMetric('Drafts', management.metrics.drafts, 'In progress')}
+        ${renderReportMetric('Completed', management.metrics.completed, 'Generated')}
+        ${renderReportMetric('Total', management.metrics.total, 'All reports')}
+      </section>
+      <section class="card">
+        <div class="modal-header">
+          <div>
+            <p class="metric-label">Management</p>
+            <h2>Report management</h2>
+          </div>
+          <button type="button" class="button-secondary" data-action="reports-reorder">Save order</button>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="report-search">Search</label>
+            <input id="report-search" data-filter="report-search" placeholder="Search reports" />
+          </div>
+          <div class="form-field">
+            <label for="report-status-filter">Status</label>
+            <select id="report-status-filter" data-filter="report-status">
+              <option value="">All statuses</option>
+              <option value="published">Published</option>
+              <option value="draft">Draft</option>
+              <option value="completed">Completed</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Compare</th>
+                <th>Name</th>
+                <th>Initiative</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>${renderReportRows(management.filtered)}</tbody>
+          </table>
+        </div>
+        <div class="button-row">
+          <button type="button" class="button-secondary" data-action="reports-compare">Compare selected reports</button>
+          <span class="form-help">Select up to three reports.</span>
+        </div>
+      </section>
+      ${renderReportViewer(firstReport)}
+      ${renderReportWizard(initiatives)}
+      <section class="card">
+        <p class="metric-label">Published Reports</p>
+        <h2>Public report library</h2>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Name</th><th>Initiative</th><th>Status</th></tr></thead>
+            <tbody>
+              ${published.filtered.map((report) => `
+                <tr>
+                  <td>${escapeText(reportName(report))}</td>
+                  <td>${escapeText(reportInitiativeName(report))}</td>
+                  <td><span class="status-pill ${statusClass(reportStatus(report))}">${escapeText(reportStatus(report))}</span></td>
+                </tr>
+              `).join('') || '<tr><td colspan="3">No published reports are available.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/surveys.js */
+const SURVEY_TABS = ['templates', 'submissions', 'distributions', 'qr'];
+const QUESTION_TYPES = [
+  'text',
+  'number',
+  'date',
+  'boolean',
+  'select',
+  'multiselect',
+  'rating',
+  'email',
+  'url',
+];
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function surveyCollection(value, key) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  if (value && typeof value === 'object' && Array.isArray(value.items)) return value.items;
+  return [];
+}
+
+function surveyId(item) {
+  return item.id ?? item.legacyId ?? item.distribution_id ?? item.qrCodeId ?? '';
+}
+
+function surveyTitle(item) {
+  return item.title || item.name || item.formName || item.qrCodeKey || `Record ${surveyId(item)}`.trim();
+}
+
+function normalizeEmails(value = []) {
+  if (Array.isArray(value)) return value.map((email) => String(email).trim()).filter(Boolean);
+  return String(value).split(/[\n,;]/).map((email) => email.trim()).filter(Boolean);
+}
+
+function surveyTabState({ active = 'templates' } = {}) {
+  return {
+    active: SURVEY_TABS.includes(active) ? active : 'templates',
+    tabs: [...SURVEY_TABS],
+  };
+}
+
+function createQuestion(type = 'text') {
+  const normalizedType = QUESTION_TYPES.includes(type) ? type : 'text';
+  const question = {
+    question: `New ${normalizedType} question`,
+    type: normalizedType,
+    required: false,
+    options: [],
+  };
+  if (['select', 'multiselect'].includes(normalizedType)) {
+    question.options = ['Option 1'];
+  }
+  if (normalizedType === 'rating') {
+    question.options = ['1', '2', '3', '4', '5'];
+  }
+  return question;
+}
+
+function updateQuestionOptions(question = {}, change = {}) {
+  const options = Array.isArray(question.options) ? [...question.options] : [];
+  if (change.action === 'add') {
+    options.push(String(change.value || `Option ${options.length + 1}`));
+  }
+  if (change.action === 'remove') {
+    options.splice(Number(change.index), 1);
+  }
+  if (change.action === 'update') {
+    options[Number(change.index)] = String(change.value || '');
+  }
+  return { ...question, options: options.filter(Boolean) };
+}
+
+function validateTemplate(template = {}) {
+  const errors = {};
+  const questions = Array.isArray(template.questions) ? template.questions : [];
+  if (!String(template.title || '').trim()) {
+    errors.title = 'Template title is required.';
+  }
+  if (questions.length === 0) {
+    errors.questions = 'Add at least one question.';
+  }
+  const builtIns = new Set(questions.map((question) => question.builtIn).filter(Boolean));
+  if (!builtIns.has('name') || !builtIns.has('email')) {
+    errors.builtIns = 'Name and email questions are required.';
+  }
+  return errors;
+}
+
+function templatePayload(template = {}) {
+  return {
+    title: String(template.title || '').trim(),
+    description: String(template.description || '').trim(),
+    initiative_id: Number(template.initiativeId || template.initiative_id || 1),
+    questions: (Array.isArray(template.questions) ? template.questions : []).map((question) => ({
+      text: {
+        question: String(question.question || question.label || '').trim(),
+        type: QUESTION_TYPES.includes(question.type) ? question.type : 'text',
+        required: Boolean(question.required),
+        options: Array.isArray(question.options) ? question.options : [],
+        help_text: question.helpText || question.help_text || null,
+        validation_rules: question.validationRules || question.validation_rules || {},
+      },
+    })),
+  };
+}
+
+function validateDistribution(distribution = {}) {
+  const errors = {};
+  const emails = normalizeEmails(distribution.recipientEmails);
+  if (!distribution.templateId) {
+    errors.templateId = 'Select a survey template.';
+  }
+  if (!String(distribution.title || '').trim()) {
+    errors.title = 'Distribution title is required.';
+  }
+  if (!distribution.startDate) {
+    errors.startDate = 'Start date is required.';
+  }
+  if (!distribution.endDate) {
+    errors.endDate = 'End date is required.';
+  }
+  if (distribution.startDate && distribution.endDate && distribution.endDate < distribution.startDate) {
+    errors.endDate = 'End date must be on or after the start date.';
+  }
+  if (emails.length === 0 || emails.some((email) => !EMAIL_PATTERN.test(email))) {
+    errors.recipientEmails = 'Enter valid recipient email addresses.';
+  }
+  return errors;
+}
+
+function distributionPayload(distribution = {}) {
+  return {
+    survey_template_id: Number(distribution.templateId),
+    title: String(distribution.title || '').trim(),
+    start_date: distribution.startDate,
+    end_date: distribution.endDate,
+    recipient_emails: normalizeEmails(distribution.recipientEmails),
+    created_by_user_id: distribution.createdByUserId ?? null,
+  };
+}
+
+function qrCreatePayload(qr = {}) {
+  return {
+    qrType: qr.qrType,
+    targetId: Number(qr.targetId),
+    description: String(qr.description || '').trim(),
+    expiresAt: qr.expiresAt || null,
+    baseUrl: qr.baseUrl || '',
+  };
+}
+
+function qrDownloadPayload(qr = {}) {
+  return {
+    qrCodeKey: qr.qrCodeKey || qr.key,
+    format: qr.format || 'png',
+    size: Number(qr.size || 400),
+  };
+}
+
+function qrStatusPayload(qr = {}) {
+  return {
+    id: qr.id ?? qr.qrCodeId,
+    patch: { isActive: Boolean(qr.isActive) },
+  };
+}
+
+function qrDeletePayload(qr = {}) {
+  const id = qr.id ?? qr.qrCodeId;
+  if (!id) throw new Error('QR code id is required.');
+  return { id };
+}
+
+function renderSurveyTabs() {
+  const state = surveyTabState();
+  const labels = {
+    templates: 'Form Builder',
+    submissions: 'Submissions',
+    distributions: 'Distribution',
+    qr: 'QR Codes',
+  };
+  return `
+    <div class="tabs" role="tablist" aria-label="Survey tools">
+      ${state.tabs.map((tab) => `
+        <button type="button" class="tab${tab === state.active ? ' active' : ''}" role="tab" aria-selected="${tab === state.active}" data-action="surveys-tab" data-tab="${escapeText(tab)}">
+          ${escapeText(labels[tab])}
+        </button>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderQuestionPalette() {
+  return `
+    <div class="card">
+      <p class="metric-label">Question type palette</p>
+      <div class="button-row">
+        ${QUESTION_TYPES.map((type) => `
+          <button type="button" class="button-secondary" data-action="question-add" data-type="${escapeText(type)}">${escapeText(type)}</button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderTemplateRows(templates) {
+  if (templates.length === 0) {
+    return '<tr><td colspan="4">No survey templates are available.</td></tr>';
+  }
+  return templates.map((template) => `
+    <tr>
+      <td>${escapeText(surveyTitle(template))}</td>
+      <td>${escapeText(template.initiative_id || template.initiativeId || '')}</td>
+      <td>${escapeText((template.questions || []).length)}</td>
+      <td>
+        <div class="button-row">
+          <button type="button" class="button" data-action="template-edit" data-id="${escapeText(surveyId(template))}">Edit</button>
+          <button type="button" class="button-danger" data-action="template-delete" data-id="${escapeText(surveyId(template))}">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderSubmissionRows(surveys) {
+  if (surveys.length === 0) {
+    return '<tr><td colspan="4">No survey submissions are available.</td></tr>';
+  }
+  return surveys.map((survey) => `
+    <tr>
+      <td>${escapeText(surveyTitle(survey))}</td>
+      <td>${escapeText(survey.email || '')}</td>
+      <td>${escapeText(formatDate(survey.submittedAt))}</td>
+      <td><button type="button" class="button-danger" data-action="survey-delete" data-id="${escapeText(surveyId(survey))}">Delete</button></td>
+    </tr>
+  `).join('');
+}
+
+function renderDistributionRows(distributions) {
+  if (distributions.length === 0) {
+    return '<tr><td colspan="5">No distributions have been created.</td></tr>';
+  }
+  return distributions.map((distribution) => `
+    <tr>
+      <td>${escapeText(surveyTitle(distribution))}</td>
+      <td>${escapeText(formatDate(distribution.start_date))}</td>
+      <td>${escapeText(formatDate(distribution.end_date))}</td>
+      <td><span class="status-pill ${statusClass(distribution.status)}">${escapeText(distribution.status || 'pending')}</span></td>
+      <td>${escapeText(distribution.response_count || 0)}</td>
+    </tr>
+  `).join('');
+}
+
+function renderQrRows(qrCodes) {
+  if (qrCodes.length === 0) {
+    return '<tr><td colspan="6">No QR codes are available.</td></tr>';
+  }
+  return qrCodes.map((qr) => `
+    <tr>
+      <td>${escapeText(qr.qrCodeKey)}</td>
+      <td>${escapeText(qr.qrType)}</td>
+      <td>${escapeText(qr.templateTitle || qr.targetId || '')}</td>
+      <td>${escapeText(qr.stats?.totalScans || 0)}</td>
+      <td><span class="status-pill ${qr.isActive === false ? 'status-danger' : 'status-success'}">${escapeText(qr.isActive === false ? 'inactive' : 'active')}</span></td>
+      <td>
+        <div class="button-row">
+          <button type="button" class="button" data-action="qr-download" data-key="${escapeText(qr.qrCodeKey)}">Download</button>
+          <button type="button" class="button-secondary" data-action="qr-status" data-id="${escapeText(qr.qrCodeId)}">Toggle</button>
+          <button type="button" class="button-danger" data-action="qr-delete" data-id="${escapeText(qr.qrCodeId)}">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderTemplateBuilder(templates) {
+  return `
+    <section class="card">
+      <p class="metric-label">Required information</p>
+      <h2>Form Builder</h2>
+      <form class="form-grid" data-form="template">
+        <div class="form-field">
+          <label for="template-title">Template title</label>
+          <input id="template-title" name="title" required />
+        </div>
+        <div class="form-field">
+          <label for="template-initiative">Initiative ID</label>
+          <input id="template-initiative" name="initiativeId" type="number" />
+        </div>
+        <div class="form-field form-field-full">
+          <label for="template-description">Description</label>
+          <textarea id="template-description" name="description"></textarea>
+        </div>
+        <div class="form-field form-field-full">
+          <label for="template-canvas">Custom-question canvas</label>
+          <textarea id="template-canvas" name="questions">[]</textarea>
+          <span class="form-help">Use Add, Move Up, Move Down, Edit, and Remove controls. Drag and drop is intentionally deferred.</span>
+        </div>
+        <div class="button-row form-field-full">
+          <button type="submit" class="button-primary" data-action="template-save">Preview and save</button>
+        </div>
+      </form>
+      <div class="table-wrapper">
+        <table class="data-table">
+          <thead><tr><th>Template</th><th>Initiative</th><th>Questions</th><th>Actions</th></tr></thead>
+          <tbody>${renderTemplateRows(templates)}</tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderDistributionForm(templates) {
+  return `
+    <section class="card">
+      <p class="metric-label">Distribution</p>
+      <h2>Create distribution</h2>
+      <form class="form-grid" data-form="distribution">
+        <div class="form-field">
+          <label for="distribution-template">Template</label>
+          <select id="distribution-template" name="templateId">
+            <option value="">Select template</option>
+            ${templates.map((template) => `
+              <option value="${escapeText(surveyId(template))}">${escapeText(surveyTitle(template))}</option>
+            `).join('')}
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="distribution-title">Title</label>
+          <input id="distribution-title" name="title" />
+        </div>
+        <div class="form-field">
+          <label for="distribution-start">Start date</label>
+          <input id="distribution-start" name="startDate" type="date" />
+        </div>
+        <div class="form-field">
+          <label for="distribution-end">End date</label>
+          <input id="distribution-end" name="endDate" type="date" />
+        </div>
+        <div class="form-field form-field-full">
+          <label for="distribution-emails">Recipient emails</label>
+          <textarea id="distribution-emails" name="recipientEmails" placeholder="student@example.org"></textarea>
+        </div>
+        <div class="button-row form-field-full">
+          <button type="submit" class="button-primary" data-action="distribution-create">Create distribution</button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function renderQrForm(templates) {
+  return `
+    <section class="card">
+      <p class="metric-label">QR Codes</p>
+      <h2>Generate QR code</h2>
+      <form class="form-grid" data-form="qr">
+        <div class="form-field">
+          <label for="qr-type">Type</label>
+          <select id="qr-type" name="qrType">
+            <option value="survey_template">Survey template</option>
+            <option value="survey">Survey distribution</option>
+            <option value="report">Report</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="qr-target">Target</label>
+          <select id="qr-target" name="targetId">
+            ${templates.map((template) => `
+              <option value="${escapeText(surveyId(template))}">${escapeText(surveyTitle(template))}</option>
+            `).join('')}
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="qr-expires">Expires</label>
+          <input id="qr-expires" name="expiresAt" type="date" />
+        </div>
+        <div class="form-field">
+          <label for="qr-description">Description</label>
+          <input id="qr-description" name="description" />
+        </div>
+        <div class="button-row form-field-full">
+          <button type="submit" class="button-primary" data-action="qr-create">Create QR</button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+async function renderSurveys(api) {
+  const [templateData, surveyData, distributionData, qrData] = await Promise.all([
+    api.request('templates.list'),
+    api.request('surveys.list', {}),
+    api.request('distributions.list'),
+    api.request('qr.list', { scope: 'survey' }),
+  ]);
+  const templates = surveyCollection(templateData, 'templates');
+  const surveys = surveyCollection(surveyData, 'surveys');
+  const distributions = surveyCollection(distributionData, 'distributions');
+  const qrCodes = surveyCollection(qrData, 'qrCodes');
+
+  return `
+    <div class="dashboard-overview">
+      ${renderSurveyTabs()}
+      ${renderQuestionPalette()}
+      ${renderTemplateBuilder(templates)}
+      ${renderDistributionForm(templates)}
+      ${renderQrForm(templates)}
+      <section class="card">
+        <p class="metric-label">Submissions</p>
+        <h2>Survey submissions</h2>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Submitted</th><th>Action</th></tr></thead>
+            <tbody>${renderSubmissionRows(surveys)}</tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <p class="metric-label">Distributions</p>
+        <h2>Survey distribution history</h2>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Title</th><th>Start</th><th>End</th><th>Status</th><th>Responses</th></tr></thead>
+            <tbody>${renderDistributionRows(distributions)}</tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <p class="metric-label">QR Codes</p>
+        <h2>QR activity</h2>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Key</th><th>Type</th><th>Target</th><th>Scans</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>${renderQrRows(qrCodes)}</tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/goals.js */
+function goalsCollection(value, key = 'goals') {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  return [];
+}
+
+function goalId(goal) {
+  return goal.goal_id ?? goal.legacyId ?? goal.id ?? '';
+}
+
+function goalName(goal) {
+  return goal.goal_name || goal.goalName || goal.name || `Goal ${goalId(goal)}`.trim();
+}
+
+function goalScoreLabel(goal = {}) {
+  const score = Number(goal.score ?? goal.currentScore ?? 0);
+  return `${Number.isFinite(score) ? score.toFixed(1).replace(/\.0$/, '') : '0'}%`;
+}
+
+function validateGoalForm(form = {}) {
+  const errors = {};
+  if (!form.initiative_id) errors.initiative_id = 'Select an initiative.';
+  if (!String(form.goal_name || '').trim()) errors.goal_name = 'Goal name is required.';
+  if (!String(form.target_metric || '').trim()) errors.target_metric = 'Target metric is required.';
+  if (form.target_value === '' || form.target_value == null) errors.target_value = 'Target value is required.';
+  const weight = Number(form.weight);
+  if (!Number.isFinite(weight) || weight <= 1 || weight >= 100) {
+    errors.weight = 'Weight must be greater than 1 and less than 100.';
+  }
+  return errors;
+}
+
+function goalPayload(form = {}) {
+  return {
+    goal_id: form.goal_id ?? form.id,
+    initiative_id: Number(form.initiative_id),
+    goal_name: String(form.goal_name || '').trim(),
+    description: String(form.description || '').trim(),
+    target_metric: String(form.target_metric || '').trim(),
+    target_value: Number(form.target_value),
+    current_value: Number(form.current_value || 0),
+    weight: Number(form.weight),
+    scoring_method: form.scoring_method || 'linear',
+    deadline: form.deadline || null,
+    expected_updated_at: form.expected_updated_at || form.updatedAt || null,
+  };
+}
+
+function progressSeries(historyData = {}) {
+  const rows = goalsCollection(historyData, 'history');
+  const byGoal = new Map();
+  rows.forEach((row) => {
+    const id = row.goal_id ?? row.goalLegacyId ?? row.goalId;
+    if (!byGoal.has(id)) {
+      byGoal.set(id, {
+        goalId: id,
+        goalName: row.goal_name || row.goalName || `Goal ${id}`,
+        points: [],
+      });
+    }
+    byGoal.get(id).points.push({
+      date: row.created_at || row.createdAt || row.date,
+      score: Number(row.score ?? row.overallScore ?? 0),
+    });
+  });
+  return [...byGoal.values()];
+}
+
+function renderGoalRows(goals) {
+  if (goals.length === 0) return '<tr><td colspan="5">No goals are available.</td></tr>';
+  return goals.map((goal) => `
+    <tr>
+      <td>${escapeText(goalName(goal))}</td>
+      <td>${escapeText(goal.targetMetric || goal.target_metric || '')}</td>
+      <td>${escapeText(goalScoreLabel(goal))}</td>
+      <td>${escapeText(goal.weight || 0)}</td>
+      <td>
+        <div class="button-row">
+          <button type="button" class="button" data-action="goal-update" data-id="${escapeText(goalId(goal))}">Update</button>
+          <button type="button" class="button-danger" data-action="goal-delete" data-id="${escapeText(goalId(goal))}">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderProgress(series) {
+  if (series.length === 0) return '<div class="empty-state"><h3>No progress history</h3><p>Snapshots appear after goal updates.</p></div>';
+  return series.map((item) => `
+    <article class="card">
+      <h3>${escapeText(item.goalName)}</h3>
+      <div class="button-row">
+        ${item.points.map((point) => `
+          <span class="status-pill status-neutral">${escapeText(formatDate(point.date))}: ${escapeText(point.score)}%</span>
+        `).join('')}
+      </div>
+    </article>
+  `).join('');
+}
+
+async function renderGoals(api) {
+  const initiativeData = await api.request('goals.initiatives');
+  const initiatives = goalsCollection(initiativeData, 'initiatives');
+  const selected = initiatives[0]?.initiative_id || initiatives[0]?.id || '';
+  const [goalData, historyData] = await Promise.all([
+    selected ? api.request('goals.list', { initiativeId: selected }) : Promise.resolve({ goals: [], overallScore: 0 }),
+    selected ? api.request('goals.history', { initiativeId: selected }) : Promise.resolve({ history: [] }),
+  ]);
+  const goals = goalsCollection(goalData);
+  const series = progressSeries(historyData);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="metric-grid">
+        <article class="card metric-card">
+          <span class="metric-label">Weighted score</span>
+          <strong class="metric-value">${escapeText(goalData.overallScore || 0)}%</strong>
+          <span class="metric-detail">Selected initiative</span>
+        </article>
+        <article class="card metric-card">
+          <span class="metric-label">Goals</span>
+          <strong class="metric-value">${escapeText(goals.length)}</strong>
+          <span class="metric-detail">Tracked outcomes</span>
+        </article>
+      </section>
+      <section class="card">
+        <p class="metric-label">Initiative selection</p>
+        <h2>Goals & Progress</h2>
+        <select data-action="goal-initiative">
+          ${initiatives.map((initiative) => `
+            <option value="${escapeText(initiative.initiative_id || initiative.id)}">${escapeText(initiative.initiative_name || initiative.name)}</option>
+          `).join('')}
+        </select>
+      </section>
+      <section class="card">
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Goal</th><th>Metric</th><th>Score</th><th>Weight</th><th>Actions</th></tr></thead>
+            <tbody>${renderGoalRows(goals)}</tbody>
+          </table>
+        </div>
+      </section>
+      <form class="card form-grid" data-form="goal">
+        <div class="form-field"><label>Goal name<input name="goal_name" /></label></div>
+        <div class="form-field"><label>Target metric<input name="target_metric" /></label></div>
+        <div class="form-field"><label>Target value<input name="target_value" type="number" /></label></div>
+        <div class="form-field"><label>Current value<input name="current_value" type="number" /></label></div>
+        <div class="form-field"><label>Weight<input name="weight" type="number" /></label></div>
+        <div class="form-field"><label>Scoring method<select name="scoring_method"><option>linear</option><option>threshold</option><option>binary</option></select></label></div>
+        <div class="button-row form-field-full"><button type="submit" class="button-primary" data-action="goal-create">Save goal</button></div>
+      </form>
+      <section class="dashboard-overview">${renderProgress(series)}</section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/budgets.js */
+function budgetCollection(value, key = 'budgets') {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  if (value && typeof value === 'object' && Array.isArray(value.initiatives)) return value.initiatives;
+  return [];
+}
+
+function amount(value) {
+  const number = Number(value || 0);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function budgetTotals(budgets = []) {
+  return budgets.reduce((totals, budget) => {
+    const allocated = budget.total ?? amount(budget.personnel) + amount(budget.equipment) + amount(budget.operations) + amount(budget.travel);
+    const spent = budget.total_spent ?? amount(budget.personnel_spent) + amount(budget.equipment_spent) + amount(budget.operations_spent) + amount(budget.travel_spent);
+    totals.allocated += amount(allocated);
+    totals.spent += amount(spent);
+    totals.remaining = totals.allocated - totals.spent;
+    return totals;
+  }, { allocated: 0, spent: 0, remaining: 0 });
+}
+
+function fiscalYearFilter(filter = {}) {
+  return {
+    fiscalYear: filter.fiscalYear ? Number(filter.fiscalYear) : undefined,
+    department: String(filter.department || '').trim() || undefined,
+  };
+}
+
+function validateBudgetForm(form = {}) {
+  const errors = {};
+  if (!form.initiativeId) errors.initiativeId = 'Select an initiative.';
+  if (!form.fiscalYear) errors.fiscalYear = 'Fiscal year is required.';
+  ['personnel', 'equipment', 'operations', 'travel'].forEach((field) => {
+    if (form[field] != null && Number(form[field]) < 0) errors[field] = 'Amounts must be non-negative numbers.';
+  });
+  return errors;
+}
+
+function budgetPayload(form = {}) {
+  return {
+    budgetId: form.budgetId,
+    initiativeId: Number(form.initiativeId),
+    fiscalYear: Number(form.fiscalYear),
+    department: String(form.department || 'General').trim() || 'General',
+    personnel: amount(form.personnel),
+    equipment: amount(form.equipment),
+    operations: amount(form.operations),
+    travel: amount(form.travel),
+  };
+}
+
+function renderBudgetRows(budgets) {
+  if (budgets.length === 0) return '<tr><td colspan="6">No budgets are available.</td></tr>';
+  return budgets.map((budget) => {
+    const totals = budgetTotals([budget]);
+    return `
+      <tr>
+        <td>${escapeText(budget.initiative_name || budget.initiativeName || budget.initiative_id || '')}</td>
+        <td>${escapeText(budget.fiscal_year || budget.fiscalYear || '')}</td>
+        <td>${escapeText(budget.department || 'General')}</td>
+        <td>${escapeText(totals.allocated)}</td>
+        <td>${escapeText(totals.spent)}</td>
+        <td>${escapeText(totals.remaining)}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function renderBudgets(api) {
+  const [performanceData, budgetData] = await Promise.all([
+    api.request('budgets.performance', {}),
+    api.request('budgets.list', {}),
+  ]);
+  const initiatives = budgetCollection(performanceData, 'initiatives');
+  const budgets = budgetCollection(budgetData);
+  const totals = budgetTotals([
+    ...initiatives,
+    ...budgets,
+  ]);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="metric-grid">
+        <article class="card metric-card"><span class="metric-label">Allocated</span><strong class="metric-value">${escapeText(totals.allocated)}</strong><span class="metric-detail">Budget total</span></article>
+        <article class="card metric-card"><span class="metric-label">Spent</span><strong class="metric-value">${escapeText(totals.spent)}</strong><span class="metric-detail">Spend to date</span></article>
+        <article class="card metric-card"><span class="metric-label">Remaining</span><strong class="metric-value">${escapeText(totals.remaining)}</strong><span class="metric-detail">Available funds</span></article>
+      </section>
+      <section class="card">
+        <p class="metric-label">Budget performance</p>
+        <h2>Budget performance</h2>
+        <div class="button-row">
+          ${(performanceData.fiscalYears || []).map((year) => `<button type="button" class="button-secondary" data-filter-year="${escapeText(year)}">${escapeText(year)}</button>`).join('')}
+        </div>
+      </section>
+      <section class="card">
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Initiative</th><th>Fiscal year</th><th>Department</th><th>Allocated</th><th>Spent</th><th>Remaining</th></tr></thead><tbody>${renderBudgetRows(budgets.length ? budgets : initiatives)}</tbody></table></div>
+      </section>
+      <form class="card form-grid" data-form="budget">
+        <div class="form-field"><label>Initiative ID<input name="initiativeId" type="number" /></label></div>
+        <div class="form-field"><label>Fiscal year<input name="fiscalYear" type="number" /></label></div>
+        <div class="form-field"><label>Department<input name="department" /></label></div>
+        <div class="form-field"><label>Personnel<input name="personnel" type="number" /></label></div>
+        <div class="form-field"><label>Equipment<input name="equipment" type="number" /></label></div>
+        <div class="form-field"><label>Operations<input name="operations" type="number" /></label></div>
+        <div class="form-field"><label>Travel<input name="travel" type="number" /></label></div>
+        <div class="button-row form-field-full"><button type="submit" class="button-primary" data-action="budget-save">Save budget</button><button type="button" class="button-secondary" data-action="budget-history">History</button></div>
+      </form>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/conflicts.js */
+const ALLOWED_PATCH_FIELDS = new Set([
+  'goalName',
+  'description',
+  'targetMetric',
+  'targetValue',
+  'currentValue',
+  'weight',
+  'scoringMethod',
+  'deadline',
+]);
+
+function conflictCollection(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.conflicts)) return value.conflicts;
+  return [];
+}
+
+function conflictId(conflict) {
+  return conflict.legacyId ?? conflict.conflictLegacyId ?? conflict.id ?? '';
+}
+
+function sanitizeConflictPatch(patch = {}) {
+  return Object.fromEntries(
+    Object.entries(patch || {}).filter(([key]) => ALLOWED_PATCH_FIELDS.has(key)),
+  );
+}
+
+function conflictResolutionPayload({ id, action } = {}) {
+  if (!id) throw new Error('Conflict id is required.');
+  if (!['apply', 'reject'].includes(action)) throw new Error('Choose Apply or Reject.');
+  return { conflictLegacyId: id, action };
+}
+
+function conflictStatusLabel(conflict = {}) {
+  if (conflict.status === 'pending') return 'Pending review';
+  if (conflict.resolution === 'applied_proposal') return 'Applied';
+  if (conflict.resolution === 'rejected_proposal') return 'Rejected';
+  return conflict.status || 'Unknown';
+}
+
+function renderJsonObject(value) {
+  return escapeText(JSON.stringify(value || {}, null, 2));
+}
+
+function renderConflictCards(conflicts) {
+  if (conflicts.length === 0) return '<div class="empty-state"><h3>No pending conflicts</h3><p>Goal edit conflicts will appear here.</p></div>';
+  return conflicts.map((conflict) => {
+    const patch = sanitizeConflictPatch(conflict.proposedPatch);
+    return `
+      <article class="card">
+        <div class="modal-header">
+          <div>
+            <p class="metric-label">${escapeText(formatDate(conflict.createdAt))}</p>
+            <h2>${escapeText(conflict.initiativeName || `Conflict ${conflictId(conflict)}`)}</h2>
+          </div>
+          <span class="status-pill ${statusClass(conflict.status)}">${escapeText(conflictStatusLabel(conflict))}</span>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <span class="field-label">Proposed patch</span>
+            <pre>${renderJsonObject(patch)}</pre>
+          </div>
+          <div class="form-field">
+            <span class="field-label">Server snapshot</span>
+            <pre>${renderJsonObject(conflict.serverSnapshot)}</pre>
+          </div>
+        </div>
+        <div class="button-row">
+          <button type="button" class="button-primary" data-action="conflict-apply" data-id="${escapeText(conflictId(conflict))}">Apply proposal</button>
+          <button type="button" class="button-danger" data-action="conflict-reject" data-id="${escapeText(conflictId(conflict))}">Reject proposal</button>
+          <button type="button" class="button-secondary" data-action="conflict-delete" data-id="${escapeText(conflictId(conflict))}">Delete record</button>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+async function renderConflicts(api) {
+  const conflictData = await api.request('conflicts.list', { status: 'pending' });
+  const conflicts = conflictCollection(conflictData);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Goal edit conflicts</p>
+        <h2>Conflict review</h2>
+        <p>Compare the proposed patch with the current server snapshot. Apply or reject requires explicit confirmation.</p>
+      </section>
+      ${renderConflictCards(conflicts)}
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/users.js */
+const USER_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function adminUsersCollection(value, key = 'users') {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value[key])) return value[key];
+  return [];
+}
+
+function adminUserName(user) {
+  return `${user.first_name || user.firstName || ''} ${user.last_name || user.lastName || ''}`.trim()
+    || user.email
+    || `User ${user.legacyId || user.id || ''}`.trim();
+}
+
+function userFilters(users = [], filters = {}) {
+  const query = String(filters.query || '').trim().toLowerCase();
+  const role = String(filters.role || '').trim().toLowerCase();
+  return users.filter((user) => {
+    const text = `${adminUserName(user)} ${user.email || ''}`.toLowerCase();
+    const userRole = String(user.user_type || user.role || '').toLowerCase();
+    return (!query || text.includes(query)) && (!role || userRole === role);
+  });
+}
+
+function disableSelfDelete(user = {}, access = {}) {
+  return String(user.email || '').toLowerCase() === String(access.email || '').toLowerCase();
+}
+
+function userPayload(user = {}) {
+  return {
+    first_name: String(user.first_name || '').trim(),
+    last_name: String(user.last_name || '').trim(),
+    email: String(user.email || '').trim().toLowerCase(),
+    user_type: user.user_type,
+    phone_number: user.phone_number ? String(user.phone_number).replace(/\D/g, '') : null,
+  };
+}
+
+function rolePayload(role = {}) {
+  return {
+    role: role.role,
+    name: role.name,
+    permissions: Array.isArray(role.permissions) ? role.permissions : [],
+  };
+}
+
+function renderUserRows(users, access) {
+  if (users.length === 0) return '<tr><td colspan="5">No users found.</td></tr>';
+  return users.map((user) => {
+    const selfDelete = disableSelfDelete(user, access);
+    return `
+      <tr>
+        <td>${escapeText(adminUserName(user))}</td>
+        <td>${escapeText(user.email || '')}</td>
+        <td><span class="status-pill status-neutral">${escapeText(user.user_type || user.role || 'public')}</span></td>
+        <td>${escapeText(user.phone_number || user.phone || '')}</td>
+        <td>
+          <div class="button-row">
+            <button type="button" class="button" data-action="user-role" data-id="${escapeText(user.legacyId)}">Change role</button>
+            <button type="button" class="button-danger" data-action="user-delete" data-id="${escapeText(user.legacyId)}"${selfDelete ? ' disabled' : ''}>Delete</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderRoleRows(roles, permissions) {
+  if (roles.length === 0) return '<tr><td colspan="4">No roles found.</td></tr>';
+  return roles.map((role) => `
+    <tr>
+      <td>${escapeText(role.type || role.role)}</td>
+      <td>${escapeText(role.user_count || 0)}</td>
+      <td>${escapeText((role.permissions || []).join(', '))}</td>
+      <td>
+        <div class="button-row">
+          <button type="button" class="button" data-action="role-save" data-role="${escapeText(role.type || role.role)}">Save permissions</button>
+          <button type="button" class="button-danger" data-action="role-delete" data-role="${escapeText(role.type || role.role)}"${role.is_system ? ' disabled' : ''}>Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('') + `
+    <tr>
+      <td colspan="4">
+        <div class="form-help">Available permissions: ${escapeText(permissions.map((permission) => permission.key || permission.label).join(', '))}</div>
+      </td>
+    </tr>
+  `;
+}
+
+function renderUserCreateForm(roles) {
+  return `
+    <form class="card form-grid" data-form="user">
+      <p class="form-help form-field-full">Wix Members controls invitations and credentials. This form manages the ASRS profile and role mirror only.</p>
+      <div class="form-field"><label>First name<input name="first_name" /></label></div>
+      <div class="form-field"><label>Last name<input name="last_name" /></label></div>
+      <div class="form-field"><label>Email<input name="email" type="email" /></label></div>
+      <div class="form-field"><label>Phone<input name="phone_number" /></label></div>
+      <div class="form-field">
+        <label>Role<select name="user_type">${roles.map((role) => `<option value="${escapeText(role.type || role.role)}">${escapeText(role.type || role.role)}</option>`).join('')}</select></label>
+      </div>
+      <div class="button-row form-field-full"><button type="submit" class="button-primary" data-action="user-create">Create user profile</button></div>
+    </form>
+  `;
+}
+
+async function renderUsers(api) {
+  const [userData, roleData] = await Promise.all([
+    api.request('users.list'),
+    api.request('roles.list'),
+  ]);
+  const users = adminUsersCollection(userData);
+  const roles = adminUsersCollection(roleData, 'roles');
+  const permissions = adminUsersCollection(roleData, 'allPermissions');
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Administration</p>
+        <h2>Users & Roles</h2>
+        <p>Search users, change roles, and manage role permission sets. Backend protections still enforce self-delete and last-admin safety.</p>
+      </section>
+      ${renderUserCreateForm(roles)}
+      <section class="card">
+        <div class="form-grid">
+          <div class="form-field"><label>Search<input data-filter="user-search" /></label></div>
+          <div class="form-field"><label>Role filter<input data-filter="user-role" /></label></div>
+        </div>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Phone</th><th>Actions</th></tr></thead><tbody>${renderUserRows(users, api.access || {})}</tbody></table></div>
+      </section>
+      <section class="card">
+        <p class="metric-label">Roles</p>
+        <h2>Permission selection</h2>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Role</th><th>Users</th><th>Permissions</th><th>Actions</th></tr></thead><tbody>${renderRoleRows(roles, permissions)}</tbody></table></div>
+      </section>
+    </div>
+  `;
+}
+
+function validateUserPayload(user = {}) {
+  const errors = {};
+  const payload = userPayload(user);
+  if (!payload.first_name) errors.first_name = 'First name is required.';
+  if (!payload.last_name) errors.last_name = 'Last name is required.';
+  if (!USER_EMAIL_PATTERN.test(payload.email)) errors.email = 'Enter a valid email address.';
+  if (!payload.user_type) errors.user_type = 'Select a role.';
+  return errors;
+}
+
+/* src/public/dashboard/modules/audit.js */
+function auditRows(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.rows)) return value.rows;
+  if (value && typeof value === 'object' && Array.isArray(value.entries)) return value.entries;
+  return [];
+}
+
+function auditQueryPayload(filters = {}) {
+  const limit = Math.min(Number(filters.limit || 50), 1000);
+  const page = Math.max(Number(filters.page || 1), 1);
+  return {
+    q: String(filters.query || filters.q || '').trim(),
+    dateFrom: filters.dateFrom || '',
+    dateTo: filters.dateTo || '',
+    limit,
+    offset: (page - 1) * limit,
+  };
+}
+
+function renderAuditRows(rows) {
+  if (rows.length === 0) return '<tr><td colspan="6">No audit entries found.</td></tr>';
+  return rows.map((row) => `
+    <tr>
+      <td>${escapeText(formatDate(row.createdAt || row.created_at))}</td>
+      <td>${escapeText(row.userEmail || row.actor || '')}</td>
+      <td>${escapeText(row.event || row.action || '')}</td>
+      <td>${escapeText(row.targetType || '')}:${escapeText(row.targetId || '')}</td>
+      <td>${escapeText(row.reasonText || row.reason || '')}</td>
+      <td><pre>${escapeText(JSON.stringify(row.payload || {}, null, 2))}</pre></td>
+    </tr>
+  `).join('');
+}
+
+async function renderAudit(api) {
+  const result = await api.request('audit.search', auditQueryPayload({ limit: 50 }));
+  const rows = auditRows(result);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Audit</p>
+        <h2>Audit log</h2>
+        <form class="form-grid" data-form="audit">
+          <div class="form-field"><label>Search<input name="query" /></label></div>
+          <div class="form-field"><label>From<input name="dateFrom" type="date" /></label></div>
+          <div class="form-field"><label>To<input name="dateTo" type="date" /></label></div>
+          <div class="button-row"><button type="submit" class="button-primary" data-action="audit-search">Search audit</button></div>
+        </form>
+        <p class="form-help">Showing ${escapeText(rows.length)} of ${escapeText(result.total || rows.length)} entries.</p>
+      </section>
+      <section class="card">
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Event</th><th>Target</th><th>Reason</th><th>Payload</th></tr></thead><tbody>${renderAuditRows(rows)}</tbody></table></div>
+      </section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/import.js */
+function importTables(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.tables)) return value.tables;
+  return [];
+}
+
+function importFileType(fileName = '') {
+  const lower = String(fileName).toLowerCase();
+  if (lower.endsWith('.csv')) return 'csv';
+  if (lower.endsWith('.json')) return 'json';
+  return null;
+}
+
+function importPreviewState(preview = {}) {
+  return {
+    ready: Boolean(preview.previewToken),
+    totalRows: Number(preview.totalRows || 0),
+    previewRows: Array.isArray(preview.previewRows) ? preview.previewRows : [],
+    fileColumns: Array.isArray(preview.fileColumns) ? preview.fileColumns : [],
+  };
+}
+
+function importPreviewPayload(file = {}) {
+  const fileType = file.fileType || importFileType(file.fileName);
+  if (!fileType) throw new Error('Import file must be CSV or JSON.');
+  const fileContent = String(file.fileContent || '');
+  if (new TextEncoder().encode(fileContent).byteLength > MAX_MESSAGE_BYTES) {
+    throw new Error('Import file exceeds the dashboard message limit.');
+  }
+  return {
+    table: file.table,
+    fileContent,
+    fileType,
+    conflictMode: file.conflictMode || 'skip',
+  };
+}
+
+function renderImportTables(tables) {
+  return tables.map((table) => `
+    <article class="card">
+      <h3>${escapeText(table.label || table.name)}</h3>
+      <p class="form-help">${escapeText((table.columns || []).map((column) => `${column.name}${column.required ? '*' : ''}`).join(', '))}</p>
+    </article>
+  `).join('');
+}
+
+async function renderImport(api) {
+  const schemaData = await api.request('import.schemas');
+  const tables = importTables(schemaData);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Import</p>
+        <h2>Upload, Review, Result</h2>
+        <p>Read CSV and JSON files with FileReader, preview mappings, then execute with skip, fail, or upsert conflict modes.</p>
+      </section>
+      <form class="card form-grid" data-form="import">
+        <div class="form-field"><label>Table<select name="table">${tables.map((table) => `<option value="${escapeText(table.name)}">${escapeText(table.label || table.name)}</option>`).join('')}</select></label></div>
+        <div class="form-field"><label>Conflict mode<select name="conflictMode"><option>skip</option><option>fail</option><option>upsert</option></select></label></div>
+        <div class="form-field form-field-full"><label>File<input name="file" type="file" accept=".csv,.json" /></label></div>
+        <div class="button-row form-field-full">
+          <button type="button" class="button-primary" data-action="import-preview">Preview import</button>
+          <button type="button" class="button-secondary" data-action="import-execute">Execute import</button>
+          <button type="button" class="button-secondary" data-action="import-batch">Batch import</button>
+        </div>
+      </form>
+      <section class="metric-grid">${renderImportTables(tables)}</section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/modules/profile.js */
+const PROFILE_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function profileSubmissions(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray(value.submissions)) return value.submissions;
+  return [];
+}
+
+function validateProfileForm(form = {}) {
+  const errors = {};
+  if (!String(form.first_name || '').trim()) errors.first_name = 'First name is required.';
+  if (!String(form.last_name || '').trim()) errors.last_name = 'Last name is required.';
+  if (!PROFILE_EMAIL_PATTERN.test(String(form.email || '').trim())) errors.email = 'Enter a valid email address.';
+  const phone = String(form.phone_number || '').replace(/\D/g, '');
+  if (phone && phone.length !== 10) errors.phone_number = 'Phone number must be 10 digits.';
+  return errors;
+}
+
+function profilePayload(form = {}) {
+  return {
+    first_name: String(form.first_name || '').trim(),
+    last_name: String(form.last_name || '').trim(),
+    email: String(form.email || '').trim().toLowerCase(),
+    phone_number: form.phone_number ? String(form.phone_number).replace(/\D/g, '') : null,
+  };
+}
+
+function profileActionIntent(kind) {
+  if (kind === 'account') return { action: 'account.open' };
+  if (kind === 'logout') return { action: 'auth.logout' };
+  if (kind === 'home') return { action: 'site.home' };
+  return { action: null };
+}
+
+function renderSubmissionHistory(submissions) {
+  if (submissions.length === 0) return '<tr><td colspan="3">No submissions yet.</td></tr>';
+  return submissions.map((submission) => `
+    <tr>
+      <td>${escapeText(submission.initiative_name || '')}</td>
+      <td>${escapeText(formatDate(submission.submitted_at || submission.submittedAt))}</td>
+      <td>${escapeText(submission.legacyId || submission.id || '')}</td>
+    </tr>
+  `).join('');
+}
+
+async function renderProfile(api) {
+  const profile = await api.request('profile.get');
+  const user = profile.user || {};
+  const submissions = profileSubmissions(profile);
+
+  return `
+    <div class="dashboard-overview">
+      <section class="card">
+        <p class="metric-label">Profile</p>
+        <h2>${escapeText(`${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email || 'My Profile')}</h2>
+        <p>Update ASRS profile fields here. Use Wix account controls for login, password, and credential settings.</p>
+      </section>
+      <form class="card form-grid" data-form="profile">
+        <div class="form-field"><label>First name<input name="first_name" value="${escapeText(user.first_name || '')}" /></label></div>
+        <div class="form-field"><label>Last name<input name="last_name" value="${escapeText(user.last_name || '')}" /></label></div>
+        <div class="form-field"><label>Email<input name="email" type="email" value="${escapeText(user.email || '')}" /></label></div>
+        <div class="form-field"><label>Phone<input name="phone_number" value="${escapeText(user.phone_number || '')}" /></label></div>
+        <div class="button-row form-field-full">
+          <button type="submit" class="button-primary" data-action="profile-save">Save profile</button>
+          <button type="button" class="button-secondary" data-action="account-open">Open Wix account</button>
+          <button type="button" class="button-secondary" data-action="auth-logout">Log out</button>
+          <button type="button" class="button-danger" data-action="profile-delete">Delete profile</button>
+        </div>
+      </form>
+      <section class="card">
+        <p class="metric-label">Submission history</p>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Initiative</th><th>Submitted</th><th>ID</th></tr></thead><tbody>${renderSubmissionHistory(submissions)}</tbody></table></div>
+      </section>
+    </div>
+  `;
+}
+
+/* src/public/dashboard/app.js */
+const pending = new Map();
+const state = createDashboardState();
+const moduleLoaders = {
+  dashboard: () => Promise.resolve({ render: renderDashboard }),
+  initiatives: () => Promise.resolve({ render: renderInitiatives }),
+  reports: () => Promise.resolve({ render: renderReports }),
+  surveys: () => Promise.resolve({ render: renderSurveys }),
+  goals: () => Promise.resolve({ render: renderGoals }),
+  progress: () => Promise.resolve({ render: renderGoals }),
+  categories: () => Promise.resolve({ render: renderCategories }),
+  users: () => Promise.resolve({ render: renderUsers }),
+  audit: () => Promise.resolve({ render: renderAudit }),
+  budgets: () => Promise.resolve({ render: renderBudgets }),
+  conflicts: () => Promise.resolve({ render: renderConflicts }),
+  import: () => Promise.resolve({ render: renderImport }),
+  profile: () => Promise.resolve({ render: renderProfile }),
+};
+
+let currentAccess = null;
+let currentModule = 'dashboard';
+let shellHandlersBound = false;
+
+function request(action, payload = {}) {
+  const message = createRequest(action, payload);
+  return new Promise((resolve, reject) => {
+    pending.set(message.requestId, { resolve, reject });
+    window.parent.postMessage(message, '*');
+  });
+}
+
+function contentRoot() {
+  return document.querySelector('[data-content]');
+}
+
+function renderFatalError(error) {
+  const root = document.querySelector('#app');
+  const message = error?.message || 'The dashboard could not start.';
+  if (root) {
+    root.innerHTML = `
+      <section class="content">
+        <div class="error-state">
+          <h2>Dashboard unavailable</h2>
+          <p>${escapeText(message)}</p>
+          <button type="button" class="button-primary" data-retry-start>Retry</button>
+        </div>
+      </section>
+    `;
+  }
+}
+
+function moduleTitle(moduleId) {
+  const navigation = visibleNavigation(currentAccess?.permissions || []);
+  return navigation
+    .flatMap((group) => group.items)
+    .find((item) => item.id === moduleId)?.label || 'Dashboard';
+}
+
+function renderUnavailableModule({ moduleId }) {
+  return `
+    <div class="empty-state">
+      <h2>${escapeText(moduleTitle(moduleId))}</h2>
+      <p>This dashboard module will be wired in the next implementation task.</p>
+    </div>
+  `;
+}
+
+function setSidebarOpen(open) {
+  const sidebar = document.querySelector('[data-sidebar]');
+  const openButton = document.querySelector('[data-open-menu]');
+  if (!sidebar || !openButton) return;
+  sidebar.classList.toggle('open', open);
+  openButton.setAttribute('aria-expanded', String(open));
+  if (open) {
+    document.querySelector('[data-close-menu]')?.focus();
+  } else {
+    openButton.focus();
+  }
+}
+
+function bindShellHandlers() {
+  if (shellHandlersBound) {
+    return;
+  }
+  shellHandlersBound = true;
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target.closest('button');
+    if (!target) return;
+
+    if (target.matches('[data-open-menu]')) {
+      setSidebarOpen(true);
+      return;
+    }
+    if (target.matches('[data-close-menu]')) {
+      setSidebarOpen(false);
+      return;
+    }
+    if (target.matches('[data-account-menu]')) {
+      await request('account.open');
+      return;
+    }
+    if (target.matches('[data-module]')) {
+      await activateModule(target.dataset.module);
+      setSidebarOpen(false);
+    }
+    if (target.matches('[data-retry-start]')) {
+      await start();
+    }
+  });
+}
+
+async function activateModule(moduleId) {
+  if (!moduleLoaders[moduleId]) {
+    return;
+  }
+
+  currentModule = moduleId;
+  const root = contentRoot();
+  if (!root) return;
+
+  const requestId = generateRequestId();
+  state.startRequest(moduleId, requestId);
+  root.innerHTML = '<div class="loading-state"><span class="loading-indicator" aria-hidden="true"></span><span>Loading...</span></div>';
+  document.querySelector('[data-page-title]').textContent = moduleTitle(moduleId);
+  document.querySelectorAll('[data-module]').forEach((button) => {
+    const active = button.dataset.module === moduleId;
+    button.classList.toggle('active', active);
+    if (active) {
+      button.setAttribute('aria-current', 'page');
+    } else {
+      button.removeAttribute('aria-current');
+    }
+  });
+
+  try {
+    const module = await moduleLoaders[moduleId]();
+    const html = await module.render({
+      moduleId,
+      request,
+      state,
+      access: currentAccess,
+      activateModule,
+    });
+    if (state.finishRequest(moduleId, requestId, { rendered: true })) {
+      root.innerHTML = html;
+    }
+  } catch (error) {
+    state.failRequest(moduleId, requestId, error);
+    root.innerHTML = `
+      <div class="error-state">
+        <h2>${escapeText(moduleTitle(moduleId))} failed to load</h2>
+        <p>${escapeText(error?.message || 'The module request failed.')}</p>
+        <button type="button" class="button-secondary" data-module="${escapeText(moduleId)}">Retry</button>
+      </div>
+    `;
+  }
+}
+
+window.addEventListener('message', (event) => {
+  const response = event.data;
+  if (response?.channel !== 'asrs-dashboard' || !pending.has(response.requestId)) {
+    return;
+  }
+  const handlers = pending.get(response.requestId);
+  pending.delete(response.requestId);
+  if (response.ok) {
+    handlers.resolve(response.data);
+  } else {
+    handlers.reject(response.error);
+  }
+});
+
+async function start() {
+  bindShellHandlers();
+  currentAccess = await request('access.get');
+  const root = document.querySelector('#app');
+  root.innerHTML = renderShell({
+    navigation: visibleNavigation(currentAccess?.permissions),
+    activeModule: currentModule,
+    access: currentAccess,
+  });
+  await activateModule(currentModule);
+}
+
+start().catch(renderFatalError);
+  </script>
+</body>
+</html>

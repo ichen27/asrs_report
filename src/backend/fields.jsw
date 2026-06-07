@@ -1,21 +1,11 @@
 import wixData from 'wix-data';
 import { getCurrentAccess } from 'backend/asrs.jsw';
+import { allocateLegacyId } from 'backend/legacy-id';
 
 const VALID_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multiselect', 'rating', 'json', 'yesno'];
 const VALID_SCOPES = ['common', 'initiative_specific', 'staff_only'];
 
 // ---------- helpers ----------
-
-async function nextLegacyId(collection) {
-  const r = await wixData.query(collection)
-    .descending('legacyId')
-    .limit(1)
-    .find({ suppressAuth: true });
-  const max = r.items.length > 0 && typeof r.items[0].legacyId === 'number'
-    ? r.items[0].legacyId
-    : 0;
-  return max + 1;
-}
 
 async function getFieldByLegacyId(legacyId) {
   const r = await wixData.query('Fields')
@@ -57,7 +47,7 @@ async function getOptionsForField(fieldLegacyId) {
 
 async function bestEffortAudit(entry) {
   try {
-    const legacyId = await nextLegacyId('AuditLog');
+    const legacyId = await allocateLegacyId('AuditLog');
     await wixData.insert('AuditLog', {
       legacyId,
       event: entry.event,
@@ -159,7 +149,7 @@ export async function createField(body) {
     throw new Error(`Field with key '${fieldKey}' already exists`);
   }
 
-  const fieldLegacyId = await nextLegacyId('Fields');
+  const fieldLegacyId = await allocateLegacyId('Fields');
 
   await wixData.insert('Fields', {
     legacyId: fieldLegacyId,
@@ -175,17 +165,15 @@ export async function createField(body) {
 
   // Insert options sequentially so each gets a unique sequential legacyId.
   if (Array.isArray(options) && options.length > 0) {
-    let optLegacyId = await nextLegacyId('FieldOptions');
     for (let idx = 0; idx < options.length; idx++) {
       const opt = options[idx];
       await wixData.insert('FieldOptions', {
-        legacyId: optLegacyId,
+        legacyId: await allocateLegacyId('FieldOptions'),
         fieldLegacyId,
         optionValue: opt.value,
         displayLabel: opt.label ?? opt.value,
         displayOrder: idx,
       }, { suppressAuth: true });
-      optLegacyId++;
     }
   }
 
@@ -267,17 +255,15 @@ export async function updateField(fieldLegacyId, body) {
       await wixData.remove('FieldOptions', o._id, { suppressAuth: true });
     }
     // Insert replacements.
-    let optLegacyId = await nextLegacyId('FieldOptions');
     for (let idx = 0; idx < options.length; idx++) {
       const opt = options[idx];
       await wixData.insert('FieldOptions', {
-        legacyId: optLegacyId,
+        legacyId: await allocateLegacyId('FieldOptions'),
         fieldLegacyId: id,
         optionValue: opt.value,
         displayLabel: opt.label ?? opt.value,
         displayOrder: idx,
       }, { suppressAuth: true });
-      optLegacyId++;
     }
   }
 
